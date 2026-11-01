@@ -1,8 +1,8 @@
 """Working views reach the model as a base that stays put and a tail of changes.
 
-The base is rendered once per invocation and opens the latest human message, so
-a prompt cache over the conversation keeps applying across the invocation's
-model calls. What changed since the base ends the latest message at every call.
+The base is rendered once per invocation and opens the human message the
+invocation started from, so a prompt cache over the conversation keeps applying
+across the invocation's model calls, a hook's resume included. What changed since the base ends the latest message at every call.
 Only the copy sent to the model changes; the agent keeps its own messages.
 """
 
@@ -11,6 +11,8 @@ from __future__ import annotations
 from typing import Any
 
 from strands import Agent, tool
+from strands.hooks import HookProvider, HookRegistry
+from strands.hooks.events import AfterInvocationEvent
 from strands.models.bedrock import BedrockModel, CacheConfig
 
 from kaboo_workflows._context import StateChannel, set_activity_context, set_state_channel
@@ -67,6 +69,46 @@ async def test_the_base_stays_on_the_human_message_and_changes_end_the_latest_on
     assert [request.first_call for request in seen] == [True, False, False]
     assert (seen[0].thread_id, seen[0].run_id) == ("thread-1", "run-1")
     assert agent.messages[0]["content"] == [{"text": "build it"}]
+
+
+class _AskAgainOnce(HookProvider):
+    def __init__(self) -> None:
+        self.asked = False
+
+    def register_hooks(self, registry: HookRegistry, **kwargs: Any) -> None:
+        registry.add_callback(AfterInvocationEvent, self._ask)
+
+    def _ask(self, event: AfterInvocationEvent) -> None:
+        if not self.asked:
+            self.asked = True
+            event.resume = "Shorten the answer."
+
+
+async def test_a_resume_leaves_the_base_on_the_question_so_the_cache_still_reads_it() -> None:
+    seen: list[ViewRequest] = []
+    model = ScriptedModel(script=[{"tool": "lookup", "input": {"n": 1}}], final_text="done")
+    agent = Agent(
+        model=model,
+        tools=[lookup],
+        hooks=[ContextHook(views=[_recording_view(seen)]), _AskAgainOnce()],
+        callback_handler=None,
+    )
+    set_activity_context("thread-1", "run-1")
+    try:
+        await agent.invoke_async("build it")
+    finally:
+        set_activity_context(None)
+
+    answered = model.calls[1]
+    resumed = next(
+        call
+        for call in model.calls
+        if any(block.get("text") == "Shorten the answer." for block in call[-1]["content"])
+    )
+    assert resumed[0] == answered[0]
+    assert resumed[0]["content"][:2] == [{"text": "dashboards: d1 v1"}, {"text": "build it"}]
+    assert resumed[-1]["content"][0] == {"text": "Shorten the answer."}
+    assert not any(block == {"text": "dashboards: d1 v1"} for block in resumed[-1]["content"])
 
 
 class _TrailingModel(ScriptedModel):

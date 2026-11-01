@@ -25,11 +25,11 @@ input grows past it (``context.clear_tool_results`` on an agent).
 
 With ``views`` (``views`` on an agent) it shows the agent working views: what a
 service holds that the agent is working on, such as its dashboards. Each view's
-base is rendered once, at the invocation's first model call, and opens the latest
-human message with the run's context, so it stays put for the whole invocation
-and a prompt cache over it keeps applying. What changed since the base is
-rendered at every model call and ends the latest message, after the tool results
-it follows.
+base is rendered once, at the invocation's first model call, and opens the human
+message the invocation started from with the run's context, so it stays put for
+the whole invocation, a hook's resume included, and a prompt cache over it keeps
+applying. What changed since the base is rendered at every model call and ends
+the latest message, after the tool results it follows.
 
 When a :class:`~kaboo_workflows.hooks.HistoryHook` seeded the agent with memory
 and the model is a ``BedrockModel`` that does not manage its own cache points
@@ -90,6 +90,7 @@ from .state_effects import workspace_view
 logger = logging.getLogger(__name__)
 
 VIEW_BASES = "kaboo_view_bases"
+CONTEXT_ANCHOR = "kaboo_context_anchor"
 
 
 @dataclass(frozen=True)
@@ -215,9 +216,10 @@ class ContextHook(HookProvider):
         block = format_context(context_for(get_run_context(), self._client_tools))
         view = workspace_view(self._workspace) if self._workspace else None
         bases, changes = self._working_views(context)
+        anchor = context.invocation_state.setdefault(CONTEXT_ANCHOR, _latest_human(messages))
         for text in (*bases, view, block):
             if text:
-                messages = with_context(messages, text)
+                messages = with_context(messages, text, anchor)
         trailing = context.dynamic_trailing_blocks
         if changes:
             messages = with_tail(messages, "\n\n".join(changes))
@@ -272,20 +274,38 @@ def _manual_bedrock_cache(model: Model) -> bool:
     return isinstance(model, BedrockModel) and not model.config.get("cache_config")
 
 
-def with_context(messages: list[dict[str, Any]], block: str) -> list[dict[str, Any]]:
-    """Open the latest human message with the run's context, in a copy.
+def _human(message: dict[str, Any]) -> bool:
+    content = message.get("content") or []
+    return message.get("role") == "user" and any("text" in block for block in content)
 
-    The latest one, so a context that changes between runs leaves the earlier
-    conversation as it was, and a prompt cache over it still applies.
+
+def _latest_human(messages: list[dict[str, Any]]) -> int | None:
+    return next(
+        (index for index in range(len(messages) - 1, -1, -1) if _human(messages[index])), None
+    )
+
+
+def with_context(
+    messages: list[dict[str, Any]], block: str, at: int | None = None
+) -> list[dict[str, Any]]:
+    """Open the human message at ``at``, else the latest one, with the run's context, in a copy.
+
+    The message the invocation started from, so a hook's resume within the
+    invocation leaves the context where it was, and a context that changes
+    between runs leaves the earlier conversation as it was. Either way a prompt
+    cache over it still applies.
     """
-    for index in range(len(messages) - 1, -1, -1):
-        message = messages[index]
-        content = message.get("content") or []
-        if message.get("role") == "user" and any("text" in block_ for block_ in content):
-            copied = list(messages)
-            copied[index] = {**message, "content": [{"text": block}, *content]}
-            return copied
-    return [{"role": "user", "content": [{"text": block}]}, *messages]
+    index = (
+        at
+        if at is not None and at < len(messages) and _human(messages[at])
+        else _latest_human(messages)
+    )
+    if index is None:
+        return [{"role": "user", "content": [{"text": block}]}, *messages]
+    message = messages[index]
+    copied = list(messages)
+    copied[index] = {**message, "content": [{"text": block}, *(message.get("content") or [])]}
+    return copied
 
 
 def with_tail(messages: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
