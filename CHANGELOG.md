@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## v0.34.4 (2026-11-03)
+
+### Fix
+
+- **hooks**: fail a call whose reply says ok false, and one the adapter closes
+- **hooks**: stream a tool reply whole, naming its images inside the JSON
+
 ## v0.34.3 (2026-11-01)
 
 ### Fix
