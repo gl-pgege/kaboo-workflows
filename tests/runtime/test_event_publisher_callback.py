@@ -157,14 +157,41 @@ def test_tool_end_streams_the_names_of_attachments_and_never_their_data():
     event.result["content"] = [{"text": json.dumps(body)}]
     pub._on_tool_end(event)
     streamed = _tool_end(events).data["tool_result"]
-    assert '"summary": "1 widget"' in streamed
-    assert "Rows 1-2" in streamed
+    assert json.loads(streamed) == {"summary": "1 widget", "attachments": ["Rows 1-2"]}
     assert data not in streamed
-    assert "attachments" not in streamed
 
 
 def _text_result(text: str) -> dict:
     return {"status": "success", "content": [{"text": text}]}
+
+
+def test_a_reply_with_ok_false_fails_with_its_first_concrete_reason():
+    from kaboo_workflows.hooks.event_publisher import _result_failure
+
+    def failure(**body: object) -> dict | None:
+        return _result_failure(_text_result(json.dumps(body)))
+
+    assert failure(
+        ok=False,
+        exit_code=0,
+        output="",
+        problems=[{"kind": "types", "message": "x is not a number"}],
+    ) == {"error": "x is not a number"}
+    assert failure(
+        ok=False,
+        exit_code=0,
+        output="",
+        runs=[{"path": "q.py", "ok": False, "error": "KeyError: 'a'"}],
+    ) == {"error": "q.py: KeyError: 'a'"}
+    assert failure(ok=False, exit_code=127, output="ran\npython: not found\n") == {
+        "error": "python: not found"
+    }
+    assert failure(ok=False, output="") == {"error": "The call failed."}
+    assert failure(ok=False, error="No dashboard d-9 in this project.", fix="Use d-1.") == {
+        "error": "No dashboard d-9 in this project.",
+        "fix": "Use d-1.",
+    }
+    assert failure(ok=True, exit_code=0, output="fine") is None
 
 
 def test_a_long_json_result_keeps_whole_rows_and_counts_the_rest():

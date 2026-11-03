@@ -164,7 +164,8 @@ def _terminal_result_event(tc_id: str, content: str) -> ToolCallResultEvent:
 
     Used on every non-happy-path termination (run error, superseded interrupt)
     so kaboo never leaves a ``toolUse`` without a matching ``toolResult`` in the
-    client transcript it produces.
+    client transcript it produces. The call never answered, so its status is
+    ``error``.
     """
     return ToolCallResultEvent(
         type=AGUIEventType.TOOL_CALL_RESULT,
@@ -172,6 +173,7 @@ def _terminal_result_event(tc_id: str, content: str) -> ToolCallResultEvent:
         message_id=str(uuid.uuid4()),
         content=content,
         role="tool",
+        metadata={"status": "error", "error": content},
     )
 
 

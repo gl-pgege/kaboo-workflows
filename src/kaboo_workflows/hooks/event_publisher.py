@@ -9,11 +9,9 @@ Key Features:
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import json
 import logging
-import re
 import sys
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -52,7 +50,6 @@ _MAX_RESULT_LEN = 16_000
 _MAX_ERROR_LEN = 500
 _PREVIEW_ITEMS = (50, 20, 10, 5, 3, 1)
 _PREVIEW_CHARS = (4000, 1000, 300)
-_HTTP_ERROR = re.compile(r"HTTP error \d+: .*? - (.+)", re.DOTALL)
 
 
 # ============================================================================
@@ -157,13 +154,27 @@ def _shrink(value: Any, max_items: int, max_chars: int) -> Any:
     return shrunk
 
 
+def _failure_of(body: dict[str, Any]) -> str:
+    """The first concrete reason a reply with ``ok: false`` and no ``error`` failed."""
+    for problem in body.get("problems") or []:
+        if isinstance(problem, dict) and problem.get("message"):
+            return str(problem["message"])
+    for run in body.get("runs") or []:
+        if isinstance(run, dict) and run.get("ok") is False:
+            return f"{run.get('path')}: {run.get('error') or 'failed'}"
+    lines = [line for line in str(body.get("output") or "").splitlines() if line.strip()]
+    return lines[-1] if lines else "The call failed."
+
+
 def _result_failure(result: Any) -> dict[str, str] | None:
     """Return the ``error`` (and ``fix``) a failed strands tool result reports, or ``None``.
 
     A result failed when strands marks it ``status: "error"`` or its JSON says so
-    at the top level: an ``errorMessage`` (how the MCP gateway reports an HTTP
-    failure), an ``error``, ``status: "error"`` or ``success: false``. The error
-    is the most specific message found, at most 500 characters.
+    at the top level: ``ok: false``, an ``errorMessage`` (how the MCP gateway
+    reports an HTTP failure), an ``error``, ``status: "error"`` or
+    ``success: false``. A reply with ``ok: false`` and no ``error`` fails with its
+    first problem, failed run or last line of output. The error is at most 500
+    characters.
     """
     if not isinstance(result, dict):
         return None
@@ -171,6 +182,8 @@ def _result_failure(result: Any) -> dict[str, str] | None:
     body = _parse_json(text)
     if not isinstance(body, dict):
         body = {}
+    if body.get("ok") is False and not body.get("error"):
+        return {"error": _failure_of(body)[:_MAX_ERROR_LEN]}
     if result.get("status") != "error" and not (
         body.get("errorMessage")
         or body.get("error")
@@ -178,18 +191,9 @@ def _result_failure(result: Any) -> dict[str, str] | None:
         or body.get("success") is False
     ):
         return None
-    error_message = str(body.get("errorMessage") or "")
-    match = _HTTP_ERROR.match(error_message)
-    detail = (match.group(1) if match else error_message).strip()
-    inner = _literal_dict(detail)
-    message = (
-        _first_text(inner, "message")
-        or detail
-        or _first_text(body, "message", "error", "reason")
-        or text.strip()
-    )
+    message = _first_text(body, "errorMessage", "message", "error", "reason") or text.strip()
     failure = {"error": message[:_MAX_ERROR_LEN]}
-    fix = inner.get("fix") or body.get("fix")
+    fix = body.get("fix")
     if fix:
         failure["fix"] = str(fix)
     return failure
@@ -201,17 +205,6 @@ def tool_outcome(event: AfterToolCallEvent) -> dict[str, str]:
     if event.exception:
         failure["error"] = str(event.exception)[:_MAX_ERROR_LEN]
     return {"status": "error" if failure else "success", **failure}
-
-
-def _literal_dict(text: str) -> dict[str, Any]:
-    """Return ``text`` read as a Python dict literal, or ``{}`` when it is not one."""
-    if not text.startswith("{"):
-        return {}
-    try:
-        value = ast.literal_eval(text)
-    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
-        return {}
-    return value if isinstance(value, dict) else {}
 
 
 def _first_text(values: dict[str, Any], *keys: str) -> str:
