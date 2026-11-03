@@ -31,7 +31,7 @@ def _result(**body: Any) -> list[dict[str, Any]]:
     return [{"text": json.dumps(body)}]
 
 
-def test_unpacks_attachments_into_named_media_after_the_text():
+def test_names_each_image_inside_the_json_and_puts_the_images_after_it():
     content = unpack_attachments(
         _result(
             success=True, attachments=[{"name": "Rows 1-7", "mime_type": "image/png", "data": DATA}]
@@ -39,14 +39,28 @@ def test_unpacks_attachments_into_named_media_after_the_text():
     )
 
     assert content is not None
-    assert json.loads(content[0]["text"]) == {"success": True}
-    assert content[1] == {"text": "Rows 1-7"}
-    assert content[2] == {"image": {"format": "png", "source": {"bytes": PNG}}}
+    assert json.loads(content[0]["text"]) == {"success": True, "attachments": ["Rows 1-7"]}
+    assert content[1:] == [{"image": {"format": "png", "source": {"bytes": PNG}}}]
+    assert [block for block in content if "text" in block] == content[:1]
 
 
 def test_leaves_a_result_without_attachments_alone():
     assert unpack_attachments([{"text": "not json"}]) is None
     assert unpack_attachments(_result(success=True)) is None
+
+
+def test_running_twice_is_harmless_and_the_given_blocks_are_not_changed():
+    body = {
+        "output": "x",
+        "attachments": [{"name": "Shot", "mime_type": "image/png", "data": DATA}],
+    }
+    given = [{"json": body}]
+
+    once = unpack_attachments(given)
+
+    assert once is not None
+    assert body["attachments"][0]["data"] == DATA
+    assert unpack_attachments(once[:1]) is None
 
 
 def test_names_what_it_had_to_drop():
@@ -60,10 +74,23 @@ def test_names_what_it_had_to_drop():
     )
 
     assert content is not None
-    assert [b["text"] for b in content[1:]] == [
-        "broken: dropped, its data is not valid base64.",
-        "sound: dropped, audio/mpeg is not a supported media type.",
+    assert json.loads(content[0]["text"])["attachments"] == [
+        "broken (not shown: its data is not valid base64)",
+        "sound (not shown: not a supported image type)",
     ]
+    assert content[1:] == []
+
+
+def test_shows_at_most_eight_images_and_names_the_rest():
+    shots = [{"name": f"Part {n}", "mime_type": "image/png", "data": DATA} for n in range(1, 11)]
+
+    content = unpack_attachments(_result(attachments=shots))
+
+    assert content is not None
+    names = json.loads(content[0]["text"])["attachments"]
+    assert names[:8] == [f"Part {n}" for n in range(1, 9)]
+    assert names[8:] == ["an image past the first 8 (not shown)"] * 2
+    assert sum("image" in block for block in content) == 8
 
 
 class _CallThenRecord(Model):
@@ -117,11 +144,11 @@ async def test_the_model_receives_the_image_in_the_tool_result():
     await agent.invoke_async("Look at it.")
 
     result = next(b["toolResult"] for b in model.seen[1][-1]["content"] if "toolResult" in b)
-    assert json.loads(result["content"][0]["text"]) == {"summary": "1 widget"}
-    assert result["content"][1:] == [
-        {"text": "Rows 1-2"},
-        {"image": {"format": "png", "source": {"bytes": PNG}}},
-    ]
+    assert json.loads(result["content"][0]["text"]) == {
+        "summary": "1 widget",
+        "attachments": ["Rows 1-2"],
+    }
+    assert result["content"][1:] == [{"image": {"format": "png", "source": {"bytes": PNG}}}]
 
 
 def test_every_built_agent_unpacks_tool_attachments():
