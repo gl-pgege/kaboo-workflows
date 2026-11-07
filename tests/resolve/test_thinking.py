@@ -61,6 +61,26 @@ def test_off_disables_thinking():
     assert _fields(_bedrock(thinking=False)) == {"thinking": {"type": "disabled"}}
 
 
+@pytest.mark.parametrize(
+    "model_id",
+    [
+        "us.anthropic.claude-sonnet-5-5",
+        "global.anthropic.claude-sonnet-5-5",
+        "anthropic.claude-sonnet-5-5-v1:0",
+    ],
+)
+def test_off_on_claude_sonnet_5_5_is_between_tools(model_id: str):
+    off = create_model("bedrock", model_id, region_name="us-east-1", thinking=False)
+    assert _fields(off) == {"thinking": {"type": "between_tools"}}
+
+
+def test_off_on_claude_sonnet_5_stays_disabled():
+    off = create_model(
+        "bedrock", "us.anthropic.claude-sonnet-5", region_name="us-east-1", thinking=False
+    )
+    assert _fields(off) == {"thinking": {"type": "disabled"}}
+
+
 def test_on_sends_only_the_settings_that_are_set():
     assert _fields(_bedrock(thinking={"effort": "high", "display": "summarized"})) == {
         "thinking": {"type": "adaptive", "display": "summarized"},
@@ -141,6 +161,12 @@ def test_one_variant_per_setting_is_built_and_kept():
         "thinking": {"type": "adaptive", "display": "summarized"},
         "output_config": {"effort": "low"},
     }
+
+
+def test_an_agent_off_on_claude_sonnet_5_5_sends_between_tools_alone():
+    definition: dict[str, Any] = {**SONNET, "model_id": "us.anthropic.claude-sonnet-5-5"}
+    model = resolve_model(ModelDef(**definition))
+    assert _fields(with_thinking(model, False)) == {"thinking": {"type": "between_tools"}}
 
 
 def test_a_model_not_built_from_a_definition_takes_no_agent_thinking():

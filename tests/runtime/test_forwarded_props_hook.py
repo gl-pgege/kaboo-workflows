@@ -107,6 +107,25 @@ def test_a_model_swap_keeps_the_thinking_setting():
     assert config["additional_request_fields"] == {"thinking": {"type": "disabled"}}
 
 
+def test_a_model_swap_turns_thinking_off_the_way_the_new_model_takes():
+    from kaboo_workflows.models import create_model
+
+    agent = _agent()
+    agent.model = create_model(
+        "bedrock", "us.anthropic.claude-sonnet-5", region_name="us-east-1", thinking=False
+    )
+    set_forwarded_props({"agent_config": {"model_id": "us.anthropic.claude-sonnet-5-5"}})
+    ForwardedPropsHook(apply_agent_config=True)._on_before_invocation(_event(agent))
+    assert agent.model.get_config()["additional_request_fields"] == {
+        "thinking": {"type": "between_tools"}
+    }
+    set_forwarded_props({"agent_config": {"model_id": "us.anthropic.claude-sonnet-5"}})
+    ForwardedPropsHook(apply_agent_config=True)._on_before_invocation(_event(agent))
+    assert agent.model.get_config()["additional_request_fields"] == {
+        "thinking": {"type": "disabled"}
+    }
+
+
 def test_same_model_id_keeps_instance():
     set_forwarded_props({"agent_config": {"model_id": "model-a"}})
     agent = _agent()

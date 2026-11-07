@@ -61,10 +61,15 @@ def _bedrock_cache_config(cache_config: Mapping[str, Any]) -> Any:
         ) from None
 
 
-def _bedrock_thinking_fields(thinking: bool | Mapping[str, Any]) -> dict[str, Any]:
+def thinking_off(model_id: str) -> dict[str, str]:
+    """Return the ``thinking`` request field that turns thinking off on *model_id*."""
+    return {"type": "between_tools" if "claude-sonnet-5-5" in model_id.lower() else "disabled"}
+
+
+def _bedrock_thinking_fields(model_id: str, thinking: bool | Mapping[str, Any]) -> dict[str, Any]:
     """Return the ``additional_request_fields`` that carry a thinking setting to Bedrock."""
     if thinking is False:
-        return {"thinking": {"type": "disabled"}}
+        return {"thinking": thinking_off(model_id)}
     settings = {} if thinking is True else dict(thinking)
     block: dict[str, Any] = {"type": "adaptive"}
     if settings.get("display"):
@@ -76,7 +81,7 @@ def _bedrock_thinking_fields(thinking: bool | Mapping[str, Any]) -> dict[str, An
 
 
 def _with_bedrock_thinking(
-    params: dict[str, Any], thinking: bool | Mapping[str, Any]
+    params: dict[str, Any], model_id: str, thinking: bool | Mapping[str, Any]
 ) -> dict[str, Any]:
     """Return ``params`` with the thinking setting merged into ``additional_request_fields``."""
     extra = dict(params.get("additional_request_fields") or {})
@@ -84,7 +89,7 @@ def _with_bedrock_thinking(
         raise ValueError(
             "A bedrock model takes thinking or additional_request_fields.thinking, not both."
         )
-    fields = _bedrock_thinking_fields(thinking)
+    fields = _bedrock_thinking_fields(model_id, thinking)
     if "output_config" in fields:
         fields["output_config"] = {**(extra.get("output_config") or {}), **fields["output_config"]}
     return {**params, "additional_request_fields": {**extra, **fields}}
@@ -139,7 +144,7 @@ def create_model(
             if isinstance(params.get("cache_config"), Mapping):
                 params["cache_config"] = _bedrock_cache_config(params["cache_config"])
             if thinking is not None:
-                params = _with_bedrock_thinking(params, thinking)
+                params = _with_bedrock_thinking(params, model_id, thinking)
             return BedrockModel(model_id=model_id, **params)
 
         case "ollama":

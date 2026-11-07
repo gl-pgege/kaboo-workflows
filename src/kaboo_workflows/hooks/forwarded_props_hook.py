@@ -38,6 +38,7 @@ from strands.hooks import HookProvider, HookRegistry
 from strands.hooks.events import BeforeInvocationEvent
 
 from .._context import get_forwarded_props
+from ..models import thinking_off
 
 if sys.version_info >= (3, 12):
     from typing import override
@@ -112,6 +113,14 @@ class ForwardedPropsHook(HookProvider):
             return
         if model_config.get("model_id") == model_id:
             return
+        fields = model_config.get("additional_request_fields")
+        if isinstance(fields, dict) and fields.get("thinking") == thinking_off(
+            str(model_config.get("model_id") or "")
+        ):
+            model_config["additional_request_fields"] = {
+                **fields,
+                "thinking": thinking_off(model_id),
+            }
         model_config["model_id"] = model_id
         kwargs: dict[str, Any] = {}
         client_args = getattr(agent.model, "client_args", None)

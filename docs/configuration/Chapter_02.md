@@ -171,7 +171,7 @@ agents:
 
 | Value | Sent to Bedrock |
 |-------|-----------------|
-| `false` (or `off`) | `thinking: {type: disabled}` |
+| `false` (or `off`) | `thinking: {type: disabled}`, or `{type: between_tools}` on Claude Sonnet 5.5 |
 | `true` | `thinking: {type: adaptive}` |
 | `{effort, display}` | `thinking: {type: adaptive, display}` and `output_config: {effort}`, each only when set |
 | unset | nothing, so the model's own default applies |
@@ -193,7 +193,12 @@ after it.
 
 Which settings a model accepts is the provider's business: some Claude models
 think by default, some reject `type: disabled`, and older ones have no adaptive
-thinking. Check the model's documentation.
+thinking. Check the model's documentation. Claude Sonnet 5.5 is the one case
+`false` handles for you: it refuses `type: disabled`, and only it accepts
+`type: between_tools`, its lowest setting. It then answers without thinking
+first, and the short updates it writes between tool calls stream as `REASONING`
+events rather than text. A run that swaps the model through `forwarded_props`
+turns thinking off the way the new model takes.
 
 > **Tips & Tricks**
 >
