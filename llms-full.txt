@@ -2056,6 +2056,16 @@ without rerunning that agent. The rewrite depends on nothing but
 the messages and leaves a cleared result as it is, so the result reads the same
 on every later call and a cached prompt prefix survives.
 
+### Thinking that ends a reply
+
+Every agent also drops, from the copy its model is sent, thinking that ends an
+assistant message, and any message that leaves empty. A reply can stop for a
+tool call yet hold only thinking; strands then runs no tool, adds an empty
+result and calls the model again, and Bedrock refuses a conversation in which an
+assistant message ends with thinking. Without this, that one reply ended the
+turn and, kept in the chat, refused every later one. Thinking before a call or a
+text stays, as Bedrock requires.
+
 ### Calls to tools an agent does not have
 
 Every agent, with or without `context:`, turns a `toolUse` for a tool it does not

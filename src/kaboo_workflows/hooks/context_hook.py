@@ -7,6 +7,10 @@ messages, the chat the client renders and stores (``MESSAGES_SNAPSHOT``), the
 transcript captured into ``kaboo_sessions`` and anything a session manager
 persists all keep the original conversation.
 
+On every call it drops thinking that ends an assistant message, and any message
+that leaves empty, since Bedrock rejects a conversation with either: a reply
+that stopped for a tool call it never wrote leaves both behind.
+
 On every call it joins neighbouring messages that share a role. The chat stores
 a response that called several tools at once as one message per call, and a turn
 the model never answered leaves two user messages in a row; replayed as they
@@ -80,6 +84,7 @@ from ._transcript import (
     INHERITED_MESSAGES,
     SEEDED_MESSAGES,
     clear_tool_results,
+    drop_trailing_thinking,
     estimate_tokens,
     foreign_calls_to_notes,
     join_turns,
@@ -200,7 +205,7 @@ class ContextHook(HookProvider):
                 "agent=<%s> | sent the model notes for calls to tools it does not have",
                 context.agent.name,
             )
-        messages = join_turns(noted)
+        messages = join_turns(drop_trailing_thinking(noted))
         if (
             self._clear_trigger is not None
             and estimate_tokens(messages, context.system_prompt) > self._clear_trigger

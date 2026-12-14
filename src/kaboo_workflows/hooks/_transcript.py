@@ -592,6 +592,43 @@ def strip_cache_points(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [m for m in stripped if m["content"]]
 
 
+def drop_trailing_thinking(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop the thinking that ends an assistant message, which Bedrock rejects.
+
+    A reply can stop with ``tool_use`` yet hold only thinking: the model wrote no
+    call. strands then finds no tool to run, adds an empty result message and
+    calls the model again, and the conversation it sends ends an assistant
+    message with ``reasoningContent``, which Bedrock refuses ("The final block in
+    an assistant message cannot be `thinking`"). Kept in the agent's messages and
+    the chat, that message refused every later turn too. Thinking before a call
+    or a text stays, as Bedrock requires; only thinking with nothing after it
+    goes, and a message left empty is dropped by :func:`join_turns`.
+
+    Returns:
+        A copy with that thinking removed, or ``messages`` itself when none ends a message.
+    """
+
+    def thinking(block: dict[str, Any]) -> bool:
+        return "reasoningContent" in block
+
+    def ends_in_thinking(message: dict[str, Any]) -> bool:
+        content = message.get("content") or []
+        return message.get("role") == "assistant" and bool(content) and thinking(content[-1])
+
+    if not any(ends_in_thinking(m) for m in messages):
+        return messages
+    trimmed: list[dict[str, Any]] = []
+    for message in messages:
+        if not ends_in_thinking(message):
+            trimmed.append(message)
+            continue
+        content = list(message.get("content") or [])
+        while content and thinking(content[-1]):
+            content.pop()
+        trimmed.append({**message, "content": content})
+    return trimmed
+
+
 def join_turns(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Drop empty messages and join neighbours that share a role."""
     joined: list[dict[str, Any]] = []
