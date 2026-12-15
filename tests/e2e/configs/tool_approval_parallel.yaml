@@ -1,0 +1,22 @@
+# Two calls the service enforces approvals for, made in ONE step: both replies
+# ask for approval, so both requests must surface together and resume cleanly.
+models:
+  chat:
+    provider: kaboo_workflows.testing:ScriptedModel
+    model_id: scripted
+    params:
+      script:
+        - tools:
+            - {tool: set_price, input: {store: "summit", sku: "A1", price: 10}}
+            - {tool: set_price, input: {store: "summit", sku: "B2", price: 20}}
+      final_text: "Both prices set."
+
+agents:
+  assistant:
+    stream: {title: "Assistant"}
+    model: chat
+    tools: ["tests.fakes.enforcing_tools:set_price"]
+    interrupt:
+      tool_approvals: true
+
+entry: assistant
