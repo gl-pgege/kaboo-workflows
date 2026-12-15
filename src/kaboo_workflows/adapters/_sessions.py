@@ -11,6 +11,10 @@ keeps it from the browser, and each run ends by writing it back as one
   left paused, so any process can resume the run.
 - ``approvals``: the approvals the run waits on, which a host matches the
   person's decisions against.
+
+What goes on the wire is JSON. Transcripts and paused checkpoints can hold raw
+bytes (a picture a tool returned, an attachment), so the write-back encodes them
+the way strands' own sessions do and a run's inbound state decodes them.
 """
 
 from __future__ import annotations
@@ -18,6 +22,7 @@ from __future__ import annotations
 from typing import Any
 
 from ag_ui.core import EventType, StateDeltaEvent
+from strands.types.session import decode_bytes_values, encode_bytes_values
 
 from .._context import HistoryExchange, get_session_exchange
 from ..hooks import session_state_snapshot
@@ -36,6 +41,7 @@ def inbound_sessions(state: Any) -> tuple[dict[str, Any], dict[str, Any]]:
     sessions = state.get(SESSIONS_KEY) if isinstance(state, dict) else None
     if not isinstance(sessions, dict):
         return {}, {}
+    sessions = decode_bytes_values(sessions)
     history = sessions.get("history")
     paused = sessions.get("paused")
     return (
@@ -65,5 +71,7 @@ def sessions_delta(exchange: HistoryExchange) -> StateDeltaEvent | None:
             value["approvals"] = approvals
     return StateDeltaEvent(
         type=EventType.STATE_DELTA,
-        delta=[{"op": "add", "path": f"/{SESSIONS_KEY}", "value": value}],
+        # Bytes can't go on the wire: an event that fails to encode is dropped, and
+        # the host would keep the previous run's sessions without a word.
+        delta=[{"op": "add", "path": f"/{SESSIONS_KEY}", "value": encode_bytes_values(value)}],
     )

@@ -405,7 +405,9 @@ async def _sse_response(
                 try:
                     frame = event.payload if isinstance(event, _RawSSE) else encoder.encode(event)
                 except Exception:
-                    logger.debug("failed to encode event: %s", type(event).__name__, exc_info=True)
+                    # Dropping an event changes what the host and the browser see of the run
+                    # (a lost STATE_DELTA loses the conversation's place), so say so loudly.
+                    logger.error("failed to encode event: %s", type(event).__name__, exc_info=True)
                     continue
                 yield frame
     finally:
