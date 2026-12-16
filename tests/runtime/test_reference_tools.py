@@ -137,3 +137,36 @@ def test_resolve_inline_blocks_skips_objects_and_unsupported():
     blocks = resolve_inline_blocks(refs)
     assert len(blocks) == 1
     assert "image" in blocks[0]
+
+
+@pytest.mark.parametrize(
+    ("mime_type", "fmt"),
+    [
+        ("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"),
+        ("application/vnd.ms-excel", "xls"),
+        ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"),
+        ("application/msword", "doc"),
+        ("application/pdf; charset=binary", "pdf"),
+    ],
+)
+def test_fetch_office_and_parameterised_types_reopen_as_documents(mime_type, fmt):
+    set_references(
+        [Reference(kind="file", id="f", name=f"catalog.{fmt}", transport="attachment", mime_type=mime_type, source="data", value=_data(b"PK\x03\x04data"))]
+    )
+    out = _call(fetch_attachment, reference_id="f")
+    assert out["status"] == "success", out
+    assert any(block.get("document", {}).get("format") == fmt for block in out["content"])
+
+
+def test_agui_fetch_shim_takes_agui_s_policy_and_budget(monkeypatch):
+    from ag_ui_strands import utils as agui_utils
+
+    from kaboo_workflows.tools import fetching
+
+    seen = []
+    monkeypatch.setattr(fetching, "fetch_reference_bytes", lambda url, **_: seen.append(url) or b"ok")
+    monkeypatch.setattr(agui_utils, "_fetch_url_bytes", agui_utils._fetch_url_bytes)
+    fetching.install_agui_strands_fetch()
+    shim = agui_utils._fetch_url_bytes
+    assert shim("https://example.com/a.png", object(), object()) == b"ok"
+    assert seen == ["https://example.com/a.png"]

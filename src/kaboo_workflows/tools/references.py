@@ -47,12 +47,26 @@ _TEXT_FORMATS = {"txt", "md", "csv", "html", "json", "xml"}
 
 _TEXT_MIME_TYPES = {"application/json", "application/xml", "application/x-yaml", "application/yaml"}
 
+# MIME subtypes whose format name differs, as ag-ui-strands maps them for the entry turn, so a Word or Excel file
+# reopens with fetch_attachment on later turns too.
+_MIME_FORMAT_ALIASES = {
+    "plain": "txt",
+    "x-markdown": "md",
+    "markdown": "md",
+    "jpg": "jpeg",
+    "msword": "doc",
+    "vnd.ms-excel": "xls",
+    "vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+}
+
 
 def _mime_to_format(mime_type: str | None, allowed: set[str]) -> str | None:
     """Parse a MIME type to a short format, or ``None`` when unsupported/absent."""
     if not mime_type:
         return None
-    fmt = mime_type.rsplit("/", 1)[-1].lower()
+    subtype = mime_type.split(";", 1)[0].strip().rsplit("/", 1)[-1].lower()
+    fmt = _MIME_FORMAT_ALIASES.get(subtype, subtype)
     return fmt if fmt in allowed else None
 
 

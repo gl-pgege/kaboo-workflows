@@ -198,7 +198,9 @@ def install_agui_strands_fetch() -> None:
     """
     from ag_ui_strands import utils as agui_utils
 
-    def _fetch(url: str) -> bytes | None:
+    # ag-ui-strands 1.2 calls it with its fetch policy and per-run budget too; kaboo's fetcher applies its own scheme
+    # guard and size cap instead.
+    def _fetch(url: str, policy: object = None, budget: object = None) -> bytes | None:
         return fetch_reference_bytes(url)
 
     agui_utils._fetch_url_bytes = _fetch  # ty: ignore[invalid-assignment]
