@@ -1,5 +1,6 @@
-# Publish to PyPI — run by hand on a version tag (Actions → Publish → Run workflow).
-# Uses Trusted Publishing (OIDC — no API tokens required).
+# Publish to PyPI when main has a version PyPI doesn't: a release is the version bump commit (commitizen's
+# `cz bump`: version and changelog). Any other push stops at the gate. Run it by hand to retry a failed release.
+# Uses Trusted Publishing (OIDC — no API tokens required); the upload is twine, inside PyPA's action.
 #
 # One-time setup on PyPI:
 #   1. Create a project for "kaboo-workflows" at https://pypi.org/manage/account/publishing/
@@ -12,14 +13,43 @@
 name: Publish
 
 on:
+  push:
+    branches: ["main"]
   workflow_dispatch:
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  # ── Gate: run CI checks before publishing ─────────────────────────────────
+  # ── Gate: only a version PyPI doesn't have yet is published ───────────────
+  gate:
+    name: Gate
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: check
+        run: |
+          version="$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if curl -sf "https://pypi.org/pypi/kaboo-workflows/$version/json" > /dev/null; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "kaboo-workflows $version is already on PyPI, skipping" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            echo "kaboo-workflows $version is new: publishing" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # ── Run CI checks before publishing ───────────────────────────────────────
   ci:
+    needs: gate
+    if: needs.gate.outputs.publish == 'true'
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
@@ -29,7 +59,8 @@ jobs:
   # No need for cibuildwheel or a platform matrix.
   build:
     name: Build
-    needs: ci
+    needs: [gate, ci]
+    if: needs.gate.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -53,7 +84,8 @@ jobs:
   # ── Publish to PyPI ───────────────────────────────────────────────────────
   publish:
     name: Publish to PyPI
-    needs: build
+    needs: [gate, build]
+    if: needs.gate.outputs.publish == 'true'
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -73,7 +105,8 @@ jobs:
   # ── Create GitHub Release with CHANGELOG notes ────────────────────────────
   github-release:
     name: GitHub Release
-    needs: publish
+    needs: [gate, publish]
+    if: needs.gate.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -89,7 +122,7 @@ jobs:
       - name: Extract changelog for this version
         id: changelog
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          VERSION="${{ needs.gate.outputs.version }}"
           NOTES=$(python -c "
           import re, pathlib
           text = pathlib.Path('CHANGELOG.md').read_text()
@@ -111,9 +144,20 @@ jobs:
           path: dist-all/
           merge-multiple: true
 
+      # `cz bump` may already have tagged it locally and pushed the tag.
+      - name: Tag the release
+        run: |
+          tag="v${{ needs.gate.outputs.version }}"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" > /dev/null; then
+            echo "$tag already exists"
+          else
+            git tag "$tag" && git push origin "$tag"
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
+          tag_name: v${{ needs.gate.outputs.version }}
           body: ${{ steps.changelog.outputs.notes }}
           files: dist-all/**/*
-          prerelease: ${{ contains(github.ref_name, 'rc') || contains(github.ref_name, 'alpha') || contains(github.ref_name, 'beta') }}
+          prerelease: ${{ contains(needs.gate.outputs.version, 'rc') || contains(needs.gate.outputs.version, 'a') || contains(needs.gate.outputs.version, 'b') }}
