@@ -33,7 +33,14 @@ async def test_two_enforced_calls_in_one_step_wait_together_and_resume() -> None
 
     for interrupt in waiting:
         SERVICE.decide(interrupt.metadata["request"])  # the host forwards each decision
-    resume = [{"interruptId": i.id, "status": "resolved", "payload": {"status": "approved", "scope": "once"}} for i in waiting]
+    resume = [
+        {
+            "interruptId": i.id,
+            "status": "resolved",
+            "payload": {"status": "approved", "scope": "once"},
+        }
+        for i in waiting
+    ]
     r2 = await pipe.turn("(resume)", thread_id="tp1", run_id="r2", resume=resume)
     assert not r2.errored() and r2.finished()
     assert sorted(call["sku"] for call in SERVICE.calls) == ["A1", "B2"]

@@ -39,7 +39,8 @@ def _interrupt_ids(result) -> list[str]:
     outcome = result.run_outcome()
     if getattr(outcome, "type", None) != "interrupt":
         return []
-    return [getattr(item, "id", None) for item in (getattr(outcome, "interrupts", []) or [])]
+    items = getattr(outcome, "interrupts", []) or []
+    return [item_id for item in items if (item_id := getattr(item, "id", None))]
 
 
 async def test_a_resumed_run_offers_only_the_approval_it_stopped_on_next() -> None:
@@ -58,9 +59,11 @@ async def test_a_resumed_run_offers_only_the_approval_it_stopped_on_next() -> No
         forwarded_props=props,
         resume=[{"interruptId": first[0], "status": "resolved", "payload": {"status": "approved"}}],
     )
-    assert not r2.errored(), r2.error_message() if hasattr(r2, "error_message") else r2
+    assert not r2.errored(), r2
     second = _interrupt_ids(r2)
-    assert len(second) == 1, f"the resumed run should stop on the second approval only, got {second}"
+    assert len(second) == 1, (
+        f"the resumed run should stop on the second approval only, got {second}"
+    )
     assert second[0] != first[0], "the answered approval is offered again"
 
     r3 = await pipe.turn(
@@ -69,7 +72,9 @@ async def test_a_resumed_run_offers_only_the_approval_it_stopped_on_next() -> No
         state=r2.state(),
         messages=r2.messages(),
         forwarded_props=props,
-        resume=[{"interruptId": second[0], "status": "resolved", "payload": {"status": "approved"}}],
+        resume=[
+            {"interruptId": second[0], "status": "resolved", "payload": {"status": "approved"}}
+        ],
     )
     assert not r3.errored()
     assert r3.finished()
@@ -128,21 +133,39 @@ async def test_a_delegates_approvals_in_a_row_are_each_offered_once() -> None:
     SERVICE.decide(first[0].metadata["request"])
 
     r2 = await pipe.turn(
-        thread_id="dseq", run_id="r2", state=r1.state(), messages=r1.messages(), forwarded_props=props,
-        resume=[{"interruptId": first[0].id, "status": "resolved", "payload": {"status": "approved"}}],
+        thread_id="dseq",
+        run_id="r2",
+        state=r1.state(),
+        messages=r1.messages(),
+        forwarded_props=props,
+        resume=[
+            {"interruptId": first[0].id, "status": "resolved", "payload": {"status": "approved"}}
+        ],
     )
-    assert not r2.errored(), [getattr(e, "message", None) for e in r2.events if getattr(e, "type", None) == "RUN_ERROR"]
+    assert not r2.errored(), [
+        getattr(e, "message", None) for e in r2.events if getattr(e, "type", None) == "RUN_ERROR"
+    ]
     second = list(getattr(r2.run_outcome(), "interrupts", []) or [])
     assert [i.id for i in second] != [first[0].id]
     assert len(second) == 1, f"offered: {[i.id for i in second]}"
     SERVICE.decide(second[0].metadata["request"])
 
     r3 = await pipe.turn(
-        thread_id="dseq", run_id="r3", state=r2.state(), messages=r2.messages(), forwarded_props=props,
-        resume=[{"interruptId": second[0].id, "status": "resolved", "payload": {"status": "approved"}}],
+        thread_id="dseq",
+        run_id="r3",
+        state=r2.state(),
+        messages=r2.messages(),
+        forwarded_props=props,
+        resume=[
+            {"interruptId": second[0].id, "status": "resolved", "payload": {"status": "approved"}}
+        ],
     )
-    assert not r3.errored(), [getattr(e, "message", None) for e in r3.events if getattr(e, "type", None) == "RUN_ERROR"]
-    assert getattr(r3.run_outcome(), "type", None) != "interrupt", [i.id for i in (getattr(r3.run_outcome(), "interrupts", []) or [])]
+    assert not r3.errored(), [
+        getattr(e, "message", None) for e in r3.events if getattr(e, "type", None) == "RUN_ERROR"
+    ]
+    assert getattr(r3.run_outcome(), "type", None) != "interrupt", [
+        i.id for i in (getattr(r3.run_outcome(), "interrupts", []) or [])
+    ]
     assert len(SERVICE.calls) == 2
 
 
@@ -188,7 +211,11 @@ DELEGATE_THEN_ENTRY = textwrap.dedent("""
 
 
 def _errors(result) -> list:
-    return [getattr(e, "message", None) for e in result.events if getattr(e, "type", None) == "RUN_ERROR"]
+    return [
+        getattr(e, "message", None)
+        for e in result.events
+        if getattr(e, "type", None) == "RUN_ERROR"
+    ]
 
 
 async def test_the_entrys_own_approval_after_a_delegates_resumes() -> None:
@@ -205,8 +232,18 @@ async def test_the_entrys_own_approval_after_a_delegates_resumes() -> None:
     SERVICE.decide(delegate_gate.metadata["request"])
 
     r2 = await pipe.turn(
-        thread_id="d-e", run_id="r2", state=r1.state(), messages=r1.messages(), forwarded_props=props,
-        resume=[{"interruptId": delegate_gate.id, "status": "resolved", "payload": {"status": "approved"}}],
+        thread_id="d-e",
+        run_id="r2",
+        state=r1.state(),
+        messages=r1.messages(),
+        forwarded_props=props,
+        resume=[
+            {
+                "interruptId": delegate_gate.id,
+                "status": "resolved",
+                "payload": {"status": "approved"},
+            }
+        ],
     )
     assert not r2.errored(), _errors(r2)
     (entry_gate,) = list(getattr(r2.run_outcome(), "interrupts", []) or [])
@@ -214,17 +251,21 @@ async def test_the_entrys_own_approval_after_a_delegates_resumes() -> None:
     SERVICE.decide(entry_gate.metadata["request"])
 
     r3 = await pipe.turn(
-        thread_id="d-e", run_id="r3", state=r2.state(), messages=r2.messages(), forwarded_props=props,
-        resume=[{"interruptId": entry_gate.id, "status": "resolved", "payload": {"status": "approved"}}],
+        thread_id="d-e",
+        run_id="r3",
+        state=r2.state(),
+        messages=r2.messages(),
+        forwarded_props=props,
+        resume=[
+            {"interruptId": entry_gate.id, "status": "resolved", "payload": {"status": "approved"}}
+        ],
     )
     assert not r3.errored(), _errors(r3)
     assert getattr(r3.run_outcome(), "type", None) != "interrupt"
     assert len(SERVICE.calls) == 2
 
 
-DELEGATE_TWICE_THEN_ENTRY = DELEGATE_THEN_ENTRY.replace(
-    'raise A1"}', 'raise A1 and A2"}'
-).replace(
+DELEGATE_TWICE_THEN_ENTRY = DELEGATE_THEN_ENTRY.replace('raise A1"}', 'raise A1 and A2"}').replace(
     '- {tool: set_price, input: {store: "summit", sku: "A1", price: 10}}',
     '- {tool: set_price, input: {store: "summit", sku: "A1", price: 10}}\n'
     '          - {tool: set_price, input: {store: "summit", sku: "A2", price: 12}}',
@@ -251,9 +292,18 @@ async def test_the_entrys_approval_after_two_of_a_delegates() -> None:
         answered.append(gates[0].id)
         SERVICE.decide(gates[0].metadata["request"])
         result = await pipe.turn(
-            thread_id="d2e", run_id=f"r{n}", state=result.state(), messages=result.messages(),
+            thread_id="d2e",
+            run_id=f"r{n}",
+            state=result.state(),
+            messages=result.messages(),
             forwarded_props=props,
-            resume=[{"interruptId": gates[0].id, "status": "resolved", "payload": {"status": "approved"}}],
+            resume=[
+                {
+                    "interruptId": gates[0].id,
+                    "status": "resolved",
+                    "payload": {"status": "approved"},
+                }
+            ],
         )
         assert not result.errored(), (f"run r{n}", _errors(result))
     assert len(answered) == 3, answered
@@ -340,7 +390,11 @@ async def test_a_delegate_that_saw_a_picture_keeps_its_place_across_runs() -> No
     SERVICE.decide(first.metadata["request"])
 
     r2 = await pipe.turn(
-        thread_id="pic", run_id="r2", state=_wire_state(r1), messages=r1.messages(), forwarded_props=props,
+        thread_id="pic",
+        run_id="r2",
+        state=_wire_state(r1),
+        messages=r1.messages(),
+        forwarded_props=props,
         resume=[{"interruptId": first.id, "status": "resolved", "payload": {"status": "approved"}}],
     )
     assert not r2.errored(), _errors(r2)
@@ -348,8 +402,14 @@ async def test_a_delegate_that_saw_a_picture_keeps_its_place_across_runs() -> No
     SERVICE.decide(second.metadata["request"])
 
     r3 = await pipe.turn(
-        thread_id="pic", run_id="r3", state=_wire_state(r2), messages=r2.messages(), forwarded_props=props,
-        resume=[{"interruptId": second.id, "status": "resolved", "payload": {"status": "approved"}}],
+        thread_id="pic",
+        run_id="r3",
+        state=_wire_state(r2),
+        messages=r2.messages(),
+        forwarded_props=props,
+        resume=[
+            {"interruptId": second.id, "status": "resolved", "payload": {"status": "approved"}}
+        ],
     )
     assert not r3.errored(), _errors(r3)
     assert getattr(r3.run_outcome(), "type", None) != "interrupt"
