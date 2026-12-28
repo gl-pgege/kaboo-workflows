@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## v0.36.0 (2026-12-28)
+
+### Feat
+
+- **hooks**: a `kaboo_approval` reply's `kind` (for example `tool-call` or `script-run`) and `card` (what the service built for the person to see, up to 64 KB) are kept and passed with the approval interrupt, so the UI can show a script card listing what a whole command will change; replies without them are unchanged
+
 ## v0.35.2 (2026-12-26)
 
 ### Fix
