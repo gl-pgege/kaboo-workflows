@@ -100,6 +100,68 @@ def test_subject_message_and_deadline_are_normalized() -> None:
     }
 
 
+def test_kind_and_card_pass_through_for_the_ui() -> None:
+    card = {
+        "title": "Run a command that changes things",
+        "changes": [{"command": "products update-many"}],
+    }
+    reply = {**REPLY, "kind": "script-run", "card": card, "scopes": ["once", "thread"]}
+
+    request = tool_approval_request(_text({TOOL_APPROVAL_KEY: reply}))
+
+    assert request is not None
+    assert request["kind"] == "script-run"
+    assert request["card"] == card
+    assert request["scopes"] == ["once", "thread"]
+
+
+@pytest.mark.parametrize(
+    ("extra", "missing"),
+    [
+        ({"kind": "", "card": {}}, ["kind", "card"]),
+        ({"kind": "x" * 41, "card": "not a dict"}, ["kind", "card"]),
+        ({"card": {"script": "x" * (64 * 1024)}}, ["card"]),
+    ],
+)
+def test_unusable_kind_or_card_is_dropped_but_the_approval_stays(
+    extra: dict[str, Any], missing: list[str]
+) -> None:
+    request = tool_approval_request(_text({TOOL_APPROVAL_KEY: {**REPLY, **extra}}))
+
+    assert request is not None and request["request"] == "req-9"
+    for key in missing:
+        assert key not in request
+
+
+def test_the_interrupt_reason_carries_kind_and_card() -> None:
+    hook_tool = _ApprovalAwareTool(
+        cast(
+            AgentTool, SimpleNamespace(tool_name="sandbox_run", tool_spec={"name": "sandbox_run"})
+        ),
+        agent_name="assistant",
+    )
+    card = {"title": "Run a command that changes things"}
+    reason = hook_tool._reason(
+        {
+            "name": "sandbox_run",
+            "toolUseId": "t1",
+            "input": {"command": "eos products update-many --from x"},
+        },
+        {
+            "request": "req-9",
+            "subject": None,
+            "scopes": ["once", "thread"],
+            "message": None,
+            "kind": "script-run",
+            "card": card,
+        },
+    )
+
+    assert reason["kind"] == "script-run"
+    assert reason["card"] == card
+    assert reason["scopes"] == ["once", "thread"]
+
+
 def _event(name: str, tool: Any, cancel: Any = False) -> BeforeToolCallEvent:
     return cast(
         BeforeToolCallEvent,

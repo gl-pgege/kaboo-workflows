@@ -46,6 +46,8 @@ TOOL_APPROVAL_KEY = "kaboo_approval"
 """Key of the reply a tool sends instead of a result when a call needs approval."""
 
 _MAX_REQUEST_CHARS = 200
+_MAX_KIND_CHARS = 40
+_MAX_CARD_BYTES = 64 * 1024
 _MAX_TEXT_CHARS = 500
 _STILL_NEEDS_APPROVAL = (
     "Still needs approval: the tool did not accept the approval, so this did not run."
@@ -66,7 +68,7 @@ def tool_approval_request(result: Any) -> dict[str, Any] | None:
         result: A strands tool result.
 
     Returns:
-        ``{request, subject, scopes, message, expiresAt?}``, with ``once``
+        ``{request, subject, scopes, message, expiresAt?, kind?, card?}``, with ``once``
         always among the scopes and ``subject`` or ``message`` ``None`` when the
         tool gave none, or ``None`` when the result is not a usable reply.
     """
@@ -124,6 +126,19 @@ def _normalize(raw: dict[str, Any]) -> dict[str, Any] | None:
     expires_at = raw.get("expiresAt")
     if isinstance(expires_at, str) and expires_at:
         normalized["expiresAt"] = expires_at
+    # What the UI shows: the kind of request (a tool call, a whole script run) and the card the service built.
+    kind = raw.get("kind")
+    if isinstance(kind, str) and 0 < len(kind) <= _MAX_KIND_CHARS:
+        normalized["kind"] = kind
+    card = raw.get("card")
+    if isinstance(card, dict) and card:
+        if len(json.dumps(card, ensure_ascii=False).encode("utf-8")) <= _MAX_CARD_BYTES:
+            normalized["card"] = card
+        else:
+            logger.warning(
+                "an approval reply's card is over %d bytes; showing the approval without it",
+                _MAX_CARD_BYTES,
+            )
     return normalized
 
 
@@ -259,8 +274,9 @@ class _ApprovalAwareTool(AgentTool):
             "scopes": request["scopes"],
             "request": request["request"],
         }
-        if "expiresAt" in request:
-            reason["expiresAt"] = request["expiresAt"]
+        for key in ("expiresAt", "kind", "card"):
+            if key in request:
+                reason[key] = request[key]
         return reason
 
     async def _resume(
