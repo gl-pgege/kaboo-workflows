@@ -220,7 +220,11 @@ def tool_outcome(event: AfterToolCallEvent) -> dict[str, str]:
     if event.exception:
         failure["error"] = str(event.exception)[:_MAX_ERROR_LEN]
     label = result_label(event.result)
-    return {"status": "error" if failure else "success", **({"label": label} if label else {}), **failure}
+    return {
+        "status": "error" if failure else "success",
+        **({"label": label} if label else {}),
+        **failure,
+    }
 
 
 def _first_text(values: dict[str, Any], *keys: str) -> str:
