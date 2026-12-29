@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## v0.37.0 (2026-12-29)
+
+### Feat
+
+- **hooks**: a tool can label its own result: an MCP tool's `structuredContent.kaboo_step.label` (for example `Looking up products` for one computer command) becomes the step's `tool_label` and the result's `label` metadata, in place of the tool's fixed label; strands keeps `structuredContent` beside the result, so the model never sees it
+
 ## v0.36.0 (2026-12-28)
 
 ### Feat
