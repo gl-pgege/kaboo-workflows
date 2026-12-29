@@ -282,3 +282,23 @@ def test_tool_end_reads_a_failure_the_json_result_reports(body, status, error):
     pub._on_tool_end(event)
     assert _tool_end(events).data["status"] == status
     assert _tool_end(events).data["error"] == error
+
+
+def test_a_tool_can_label_its_own_result_for_the_step():
+    # A computer command says what it did ("Looking up products") better than the tool's fixed label.
+    pub, events = _publisher()
+    event = _tool_end_event(status="success")
+    event.result["structuredContent"] = {"kaboo_step": {"label": "Looking up products"}}
+    pub._on_tool_end(event)
+    assert _tool_end(events).data["tool_label"] == "Looking up products"
+
+
+def test_tool_outcome_carries_the_result_label_and_ignores_a_blank_one():
+    from kaboo_workflows.hooks.event_publisher import tool_outcome
+
+    labelled = _tool_end_event(status="success")
+    labelled.result["structuredContent"] = {"kaboo_step": {"label": "  Publishing a design  "}}
+    assert tool_outcome(labelled) == {"status": "success", "label": "Publishing a design"}
+    blank = _tool_end_event(status="success")
+    blank.result["structuredContent"] = {"kaboo_step": {"label": "   "}}
+    assert tool_outcome(blank) == {"status": "success"}

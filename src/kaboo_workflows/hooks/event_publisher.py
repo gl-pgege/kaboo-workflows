@@ -199,12 +199,28 @@ def _result_failure(result: Any) -> dict[str, str] | None:
     return failure
 
 
+def result_label(result: Any) -> str | None:
+    """Return the label a tool gave its own result, if any.
+
+    A tool can name what one call did (``Looking up products``, ``Publishing a design``) better than a fixed label
+    for the tool: an MCP tool returns it as ``structuredContent.kaboo_step.label``, which the UI shows for the step.
+    Strands keeps ``structuredContent`` beside the result, so it never reaches the model.
+    """
+    if not isinstance(result, dict):
+        return None
+    structured = result.get("structuredContent")
+    step = structured.get("kaboo_step") if isinstance(structured, dict) else None
+    label = step.get("label") if isinstance(step, dict) else None
+    return label.strip()[:120] if isinstance(label, str) and label.strip() else None
+
+
 def tool_outcome(event: AfterToolCallEvent) -> dict[str, str]:
-    """Return how a tool call ended: its ``status`` and, when it failed, ``error`` and ``fix``."""
+    """Return how a tool call ended: its ``status``, a ``label`` the tool gave it, and, on failure, ``error`` and ``fix``."""
     failure = _result_failure(event.result) or {}
     if event.exception:
         failure["error"] = str(event.exception)[:_MAX_ERROR_LEN]
-    return {"status": "error" if failure else "success", **failure}
+    label = result_label(event.result)
+    return {"status": "error" if failure else "success", **({"label": label} if label else {}), **failure}
 
 
 def _first_text(values: dict[str, Any], *keys: str) -> str:
@@ -528,6 +544,7 @@ class EventPublisher(HookProvider):
 
         outcome = tool_outcome(event)
         status = outcome["status"]
+        tool_label = outcome.get("label") or tool_label
 
         logger.debug(
             "TOOL_END agent=%s tool=%s tool_use_id=%s status=%s",
