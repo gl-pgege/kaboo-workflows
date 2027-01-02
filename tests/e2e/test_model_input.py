@@ -54,11 +54,19 @@ def _memory_of(result: Any, key: str) -> list[dict[str, Any]]:
 
 
 def _use(call_id: str, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    return {"role": "assistant", "content": [{"toolUse": {"toolUseId": call_id, "name": name, "input": arguments}}]}
+    return {
+        "role": "assistant",
+        "content": [{"toolUse": {"toolUseId": call_id, "name": name, "input": arguments}}],
+    }
 
 
 def _result(call_id: str, text: str) -> dict[str, Any]:
-    return {"role": "user", "content": [{"toolResult": {"toolUseId": call_id, "status": "success", "content": [{"text": text}]}}]}
+    return {
+        "role": "user",
+        "content": [
+            {"toolResult": {"toolUseId": call_id, "status": "success", "content": [{"text": text}]}}
+        ],
+    }
 
 
 async def test_a_foreign_call_in_memory_reaches_the_entry_model_as_a_note_and_memory_keeps_it():
@@ -74,7 +82,9 @@ async def test_a_foreign_call_in_memory_reaches_the_entry_model_as_a_note_and_me
         {"role": "assistant", "content": [{"text": "Revenue was $42M and the report is filed."}]},
     ]
 
-    r = await pipe.turn("and in 2023?", thread_id="f1", run_id="r1", state=_memory_state("coordinator", memory))
+    r = await pipe.turn(
+        "and in 2023?", thread_id="f1", run_id="r1", state=_memory_state("coordinator", memory)
+    )
 
     assert not r.errored()
     sent = chat.calls[0]

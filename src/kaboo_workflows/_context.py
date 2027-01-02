@@ -181,7 +181,13 @@ class HistoryExchange:
         from ag_ui.core import EventType as AGUIEventType
         from strands.types.session import encode_bytes_values
 
-        self.put_event(CustomEvent(type=AGUIEventType.CUSTOM, name="kaboo.memory", value={"changes": encode_bytes_values(changes)}))
+        self.put_event(
+            CustomEvent(
+                type=AGUIEventType.CUSTOM,
+                name="kaboo.memory",
+                value={"changes": encode_bytes_values(changes)},
+            )
+        )
 
     def written_back(self) -> dict[str, list[Any]]:
         """Return each bucket's messages as the run leaves them: this run's over the start's, compacted ones over both."""

@@ -94,7 +94,9 @@ def _record_usage(model: Model, result: Any) -> None:
 def interrupt_state_of(agent: Any) -> dict[str, Any] | None:
     """What the agent waits on (its pending interrupts), or ``None`` when nothing does."""
     state = getattr(agent, "_interrupt_state", None)
-    if state is None or not (getattr(state, "activated", False) or getattr(state, "interrupts", None)):
+    if state is None or not (
+        getattr(state, "activated", False) or getattr(state, "interrupts", None)
+    ):
         return None
     try:
         return cast("dict[str, Any]", state.to_dict())
@@ -283,7 +285,9 @@ class HistoryHook(HookProvider):
             agent_state=agent_state_of(event.agent),
         )
         compact_at = self._policy.compact_at_tokens
-        compacting = compact_at is not None and estimate_tokens(exchange.outbound[self._key]) > compact_at
+        compacting = (
+            compact_at is not None and estimate_tokens(exchange.outbound[self._key]) > compact_at
+        )
         if compacting:
             exchange.persisted[self._key] = self._mask(exchange.outbound[self._key], event.agent)
         else:
@@ -329,7 +333,9 @@ class HistoryHook(HookProvider):
         summarizer = self._policy.summarizer
         if budget is None or summarizer is None or not self._over_budget(memory):
             return memory
-        older, newer = split_for_summary(memory, budget, keep_at_least=self._policy.keep_recent_turns)
+        older, newer = split_for_summary(
+            memory, budget, keep_at_least=self._policy.keep_recent_turns
+        )
         if not older:
             return memory
         try:

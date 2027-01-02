@@ -13,12 +13,12 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from ag_ui.core import EventType as AGUIEventType
 from ag_ui.core import (
     ResumeEntry,
     RunAgentInput,
     UserMessage,
 )
-from ag_ui.core import EventType as AGUIEventType
 from fastapi import FastAPI
 from strands.types.session import decode_bytes_values
 
@@ -229,10 +229,14 @@ async def test_a_message_sent_while_a_request_waits_skips_it_in_the_same_run() -
     _add_kaboo_endpoint(app, lambda _input: session, "/invocations")
     endpoint = cast("Any", app.routes[-1]).endpoint
 
-    first = await _post(endpoint, _input("r1", [UserMessage(id="m1", role="user", content="file it")]))
+    first = await _post(
+        endpoint, _input("r1", [UserMessage(id="m1", role="user", content="file it")])
+    )
     memory = _remember([], first)
     paused_call = next(e for e in first if e["type"] == "TOOL_CALL_START")["toolCallId"]
-    gate_id = next(e for e in first if e["type"] == "RUN_FINISHED")["outcome"]["interrupts"][0]["id"]
+    gate_id = next(e for e in first if e["type"] == "RUN_FINISHED")["outcome"]["interrupts"][0][
+        "id"
+    ]
 
     message = UserMessage(id="m2", role="user", content="actually, file the final one")
     turn = await _post(endpoint, _input("r2", [message], memory=memory))

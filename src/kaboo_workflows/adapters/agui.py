@@ -110,7 +110,15 @@ from ._client_tools import (
     waiting,
 )
 from ._interrupts import browser_resume_entries
-from ._memory import CANCEL_PROP, NothingToResume, cancel_run, memory_emitter, prepare_entry, running_entry, take_memory
+from ._memory import (
+    CANCEL_PROP,
+    NothingToResume,
+    cancel_run,
+    memory_emitter,
+    prepare_entry,
+    running_entry,
+    take_memory,
+)
 from ._sessions import inbound_paused, sessions_delta
 from ._subagents import RunEvents, ToolOutcomes, merge_usage, split_subagent_messages
 
@@ -357,14 +365,20 @@ def _produced_ids(event: Any) -> list[str]:
     return [value for value in ids if isinstance(value, str) and value]
 
 
-async def _finish_memory(exchange: HistoryExchange, memory_key: str | None, produced: list[str], *, compact: bool) -> None:
+async def _finish_memory(
+    exchange: HistoryExchange, memory_key: str | None, produced: list[str], *, compact: bool
+) -> None:
     """Record what the run produced in the entry's memory, then compact every memory a finished run may.
 
     Runs before the run's terminal event, so the host has the memory the run ended with. A paused run is
     never compacted: it resumes from exactly what it had.
     """
     if memory_key is not None and produced:
-        exchange.sync(memory_key, exchange.outbound.get(memory_key, exchange.inbound.get(memory_key, [])), consumed=produced)
+        exchange.sync(
+            memory_key,
+            exchange.outbound.get(memory_key, exchange.inbound.get(memory_key, [])),
+            consumed=produced,
+        )
     if not compact:
         return
     await exchange.settle()
@@ -422,7 +436,9 @@ async def _consume_run(
                     "interrupt"
                 ) or (parked is not None and bridge.is_interrupt_active(parked))
                 await _finish_memory(exchange, memory_key, produced, compact=not paused)
-                if exchange.usage and (usage := merge_usage(getattr(agui_event, "usage", None), exchange.usage)):
+                if exchange.usage and (
+                    usage := merge_usage(getattr(agui_event, "usage", None), exchange.usage)
+                ):
                     # What compaction spent is part of the run's cost.
                     agui_event = agui_event.model_copy(update={"usage": usage})
                 if (delta := sessions_delta()) is not None:
@@ -552,7 +568,9 @@ def _add_kaboo_endpoint(
     """
 
     @app.post(path, response_model=None)
-    async def kaboo_endpoint(input_data: RunAgentInput, request: Request) -> StreamingResponse | JSONResponse:
+    async def kaboo_endpoint(
+        input_data: RunAgentInput, request: Request
+    ) -> StreamingResponse | JSONResponse:
         # ag_ui's EventEncoder(accept: str = None) is mis-stubbed (default None
         # but annotated str); passing the optional Accept header through is correct.
         encoder = EventEncoder(accept=request.headers.get("accept"))  # ty: ignore[invalid-argument-type]
@@ -670,7 +688,11 @@ def _add_kaboo_endpoint(
 
             async def error_gen() -> AsyncIterator[str]:
                 yield encoder.encode(
-                    RunStartedEvent(type=AGUIEventType.RUN_STARTED, thread_id=thread_id, run_id=input_data.run_id)
+                    RunStartedEvent(
+                        type=AGUIEventType.RUN_STARTED,
+                        thread_id=thread_id,
+                        run_id=input_data.run_id,
+                    )
                 )
                 yield encoder.encode(
                     RunErrorEvent(
@@ -691,7 +713,9 @@ def _add_kaboo_endpoint(
         await equip_entry_agent(input_data, session)
 
         async def consume() -> None:
-            await _consume_run(agui_agent, input_data, merged, exchange, memory_key=session.memory_key)
+            await _consume_run(
+                agui_agent, input_data, merged, exchange, memory_key=session.memory_key
+            )
 
         return StreamingResponse(
             _sse_response(consume, encoder, merged, release, run_events=run_events),
@@ -859,7 +883,9 @@ def _build_session(
     )
 
 
-def entry_memory(app_config: AppConfig | None, resolved: ResolvedConfig, entry_name: str) -> tuple[str, HistoryPolicy | None]:
+def entry_memory(
+    app_config: AppConfig | None, resolved: ResolvedConfig, entry_name: str
+) -> tuple[str, HistoryPolicy | None]:
     """The entry agent's memory key (its ``memory.group``, or its name) and how its memory is compacted."""
     history = _resolve_history(app_config)
     policies = _resolve_history_policies(app_config, resolved.models)

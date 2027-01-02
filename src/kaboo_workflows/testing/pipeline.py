@@ -19,7 +19,6 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import jsonpatch
-from strands.types.session import decode_bytes_values
 from ag_ui.core import (
     AssistantMessage,
     FunctionCall,
@@ -30,6 +29,7 @@ from ag_ui.core import (
     UserMessage,
 )
 from ag_ui.core import EventType as AGUIEventType
+from strands.types.session import decode_bytes_values
 
 from .._context import (
     HistoryExchange,
@@ -44,7 +44,13 @@ from ..adapters import _strands_bridge as bridge
 from ..adapters._a2ui_actions import take_a2ui_action
 from ..adapters._client_tools import equip_entry_agent, prepare_run, take_browser_answers
 from ..adapters._interrupts import browser_resume_entries
-from ..adapters._memory import MEMORY_EVENT, MEMORY_STATE_KEY, memory_emitter, prepare_entry, take_memory
+from ..adapters._memory import (
+    MEMORY_EVENT,
+    MEMORY_STATE_KEY,
+    memory_emitter,
+    prepare_entry,
+    take_memory,
+)
 from ..adapters._sessions import inbound_paused
 from ..adapters._subagents import RunEvents, fold_subagents, split_subagent_messages
 from ..adapters.agui import (
@@ -60,7 +66,9 @@ from ..config import ConfigInput, parse_config_sources, resolve_infra, validate_
 _DONE = bridge.STREAM_DONE
 
 
-def apply_memory_changes(memories: list[dict[str, Any]], changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def apply_memory_changes(
+    memories: list[dict[str, Any]], changes: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
     """Every agent's memory after a run's ``kaboo.memory`` changes, as a host keeps it (kaboo-runtime's rules)."""
     by_key = {memory["agentKey"]: copy.deepcopy(memory) for memory in memories}
     for change in changes:
@@ -77,7 +85,10 @@ def apply_memory_changes(memories: list[dict[str, Any]], changes: list[dict[str,
             updated = {"agentKey": key, **copy.deepcopy(change["memory"])}
         else:
             updated = dict(current)
-            updated["messages"] = [*current["messages"], *copy.deepcopy(change.get("messages") or [])]
+            updated["messages"] = [
+                *current["messages"],
+                *copy.deepcopy(change.get("messages") or []),
+            ]
             seen = list(current["consumedMessageIds"])
             seen += [i for i in change.get("consumedMessageIds") or [] if i not in seen]
             updated["consumedMessageIds"] = seen
@@ -456,7 +467,10 @@ class Pipeline:
             if item is _DONE:
                 continue
             # Memory changes go to the host, never to a client.
-            if getattr(item, "type", None) == AGUIEventType.CUSTOM and getattr(item, "name", None) == MEMORY_EVENT:
+            if (
+                getattr(item, "type", None) == AGUIEventType.CUSTOM
+                and getattr(item, "name", None) == MEMORY_EVENT
+            ):
                 changes.extend(decode_bytes_values(item.value["changes"]))
                 continue
             events.extend(run_events.emit(item))

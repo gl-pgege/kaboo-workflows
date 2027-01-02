@@ -42,7 +42,9 @@ def sessions_delta() -> StateDeltaEvent | None:
     session = get_session_exchange()
     paused = session_state_snapshot()
     agent = session.agent if session is not None else None
-    approvals = approval_descriptors(bridge.pending_interrupts(agent).values()) if agent is not None else []
+    approvals = (
+        approval_descriptors(bridge.pending_interrupts(agent).values()) if agent is not None else []
+    )
     # A run that came in with sessions writes them back even when empty, so answered approvals are cleared
     # rather than replayed (ag-ui-strands echoes the state a run started with).
     channel = get_state_channel()

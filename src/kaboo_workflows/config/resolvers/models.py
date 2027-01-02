@@ -127,6 +127,8 @@ def context_window_of(model: str | ModelDef | None, models: Mapping[str, Model])
 
     ``None`` when the agent has no model, or its model does not declare one.
     """
-    model_def = getattr(models.get(model), _MODEL_DEF_ATTR, None) if isinstance(model, str) else model
+    model_def = (
+        getattr(models.get(model), _MODEL_DEF_ATTR, None) if isinstance(model, str) else model
+    )
     window = getattr(model_def, "context_window", None)
     return window if isinstance(window, int) else None

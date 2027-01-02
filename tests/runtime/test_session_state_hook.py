@@ -8,12 +8,17 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from strands.interrupt import Interrupt, _InterruptState
 
-from kaboo_workflows._context import SessionExchange, StateChannel, set_session_exchange, set_state_channel
+from kaboo_workflows._context import (
+    SessionExchange,
+    StateChannel,
+    set_session_exchange,
+    set_state_channel,
+)
 from kaboo_workflows.adapters._sessions import SESSIONS_KEY, inbound_paused, sessions_delta
 from kaboo_workflows.hooks import SessionStateHook, record_running_agent, session_state_snapshot
 
@@ -45,7 +50,7 @@ def test_records_the_running_agent_and_publishes_its_approvals():
     set_session_exchange(exchange)
     agent = _agent()
 
-    SessionStateHook()._on_before_invocation(SimpleNamespace(agent=agent))
+    SessionStateHook()._on_before_invocation(cast("Any", SimpleNamespace(agent=agent)))
 
     assert exchange.agent is agent
     assert exchange.publishes_approvals is True
@@ -77,7 +82,9 @@ def test_the_run_writes_back_where_delegates_paused():
     exchange.delegates["call-9"] = {"messages": [], "interrupt_state": {"activated": True}}
     set_session_exchange(exchange)
 
-    assert session_state_snapshot() == {"delegates": {"call-9": {"messages": [], "interrupt_state": {"activated": True}}}}
+    assert session_state_snapshot() == {
+        "delegates": {"call-9": {"messages": [], "interrupt_state": {"activated": True}}}
+    }
     assert _written_back() == {"paused": {"delegates": exchange.delegates}}
 
 
@@ -89,7 +96,13 @@ def test_delegates_that_no_longer_wait_are_cleared_rather_than_replayed():
 def test_a_run_that_came_in_with_sessions_writes_them_back_even_when_empty():
     # ag-ui-strands echoes the state a run started with; answered approvals must be cleared, not replayed.
     set_session_exchange(SessionExchange())
-    set_state_channel(StateChannel(state={SESSIONS_KEY: {"approvals": [{"interruptId": "old"}]}}, effects=[], emit=lambda _delta: None))
+    set_state_channel(
+        StateChannel(
+            state={SESSIONS_KEY: {"approvals": [{"interruptId": "old"}]}},
+            effects=[],
+            emit=lambda _delta: None,
+        )
+    )
     record_running_agent(_agent())
 
     assert _written_back() == {}
@@ -103,7 +116,13 @@ def test_nothing_is_written_when_the_run_holds_and_carried_nothing():
 
 @pytest.mark.parametrize(
     "state",
-    [None, {}, {SESSIONS_KEY: "junk"}, {SESSIONS_KEY: {"paused": "junk"}}, {SESSIONS_KEY: {"paused": {"delegates": {}}}}],
+    [
+        None,
+        {},
+        {SESSIONS_KEY: "junk"},
+        {SESSIONS_KEY: {"paused": "junk"}},
+        {SESSIONS_KEY: {"paused": {"delegates": {}}}},
+    ],
 )
 def test_reads_where_delegates_paused_defensively(state: Any):
     paused = inbound_paused(state)

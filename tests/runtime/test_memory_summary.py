@@ -47,7 +47,9 @@ def _call(n: int, report: str) -> list[Any]:
 
 
 def _masked(messages: list[Any], keep_recent: int = 1) -> list[Any]:
-    return mask_transcript(messages, min_chars=1500, kept=set(), tools=set(), keep_recent=keep_recent)
+    return mask_transcript(
+        messages, min_chars=1500, kept=set(), tools=set(), keep_recent=keep_recent
+    )
 
 
 def _four_calls() -> list[Any]:
@@ -89,7 +91,10 @@ async def _hand_back(
     exchange = HistoryExchange()
     set_history_exchange(exchange)
     policy = HistoryPolicy(
-        compact_at_tokens=1, compact_to_tokens=to, keep_recent_turns=keep_recent, summarizer=summarizer
+        compact_at_tokens=1,
+        compact_to_tokens=to,
+        keep_recent_turns=keep_recent,
+        summarizer=summarizer,
     )
     registry = HookRegistry()
     registry.add_hook(HistoryHook("k", enabled=True, policy=policy))

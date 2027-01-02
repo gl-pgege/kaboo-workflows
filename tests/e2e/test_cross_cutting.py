@@ -218,7 +218,10 @@ async def test_a_new_message_on_a_restarted_service_does_not_replay_an_answered_
     assert answered_call_id not in [r.tool_call_id for r in results]
     assert not [e for e in r3.events if getattr(e, "name", None) == "kaboo.skipped"]
     (memory,) = r3.memory
-    assert memory["interruptState"] is None or interrupt_id not in memory["interruptState"]["interrupts"]
+    assert (
+        memory["interruptState"] is None
+        or interrupt_id not in memory["interruptState"]["interrupts"]
+    )
 
 
 async def test_swarm_tool_gate_pauses_then_executes_the_edited_call() -> None:
@@ -350,8 +353,26 @@ def _result_texts(messages: list[dict]) -> list[str]:
 async def test_a_compacted_sub_agent_keeps_a_paused_run_whole_and_masks_all_but_its_newest_call():
     earlier = [
         {"role": "user", "content": [{"text": "earlier question"}]},
-        {"role": "assistant", "content": [{"toolUse": {"toolUseId": "e1", "name": "run_query", "input": {"sql": "select 1"}}}]},
-        {"role": "user", "content": [{"toolResult": {"toolUseId": "e1", "status": "success", "content": [{"text": json.dumps({"queryExecutionId": "q-9", "padding": "x" * 2000})}]}}]},
+        {
+            "role": "assistant",
+            "content": [
+                {"toolUse": {"toolUseId": "e1", "name": "run_query", "input": {"sql": "select 1"}}}
+            ],
+        },
+        {
+            "role": "user",
+            "content": [
+                {
+                    "toolResult": {
+                        "toolUseId": "e1",
+                        "status": "success",
+                        "content": [
+                            {"text": json.dumps({"queryExecutionId": "q-9", "padding": "x" * 2000})}
+                        ],
+                    }
+                }
+            ],
+        },
         {"role": "assistant", "content": [{"text": "Earlier answer."}]},
     ]
     pipe = Pipeline(str(CONFIGS / "history_masked.yaml"))
@@ -360,7 +381,18 @@ async def test_a_compacted_sub_agent_keeps_a_paused_run_whole_and_masks_all_but_
         "revenue by region",
         thread_id="m1",
         run_id="r1",
-        state={"kaboo_memory": [{"agentKey": "sql", "version": 1, "messages": earlier, "interruptState": None, "agentState": None, "consumedMessageIds": []}]},
+        state={
+            "kaboo_memory": [
+                {
+                    "agentKey": "sql",
+                    "version": 1,
+                    "messages": earlier,
+                    "interruptState": None,
+                    "agentState": None,
+                    "consumedMessageIds": [],
+                }
+            ]
+        },
     )
 
     outcome = r1.run_outcome()
@@ -382,7 +414,9 @@ async def test_a_compacted_sub_agent_keeps_a_paused_run_whole_and_masks_all_but_
     # newest (keep_recent_turns: 1) stays whole.
     finished = _memory_of(r2, "sql")
     results = _result_texts(finished)
-    assert results[0] == "Result cleared (run_query, queryExecutionId=q-9): call it again to see it."
+    assert (
+        results[0] == "Result cleared (run_query, queryExecutionId=q-9): call it again to see it."
+    )
     assert any("region-199" in text for text in results[1:])
     assert _texts(finished)[0] == "earlier question"
     assert "revenue by region" in _texts(finished)
@@ -419,7 +453,18 @@ async def test_a_memory_past_compact_at_is_written_back_with_its_oldest_calls_su
         "and by region?",
         thread_id="s1",
         run_id="r1",
-        state={"kaboo_memory": [{"agentKey": "sql", "version": 1, "messages": stored, "interruptState": None, "agentState": None, "consumedMessageIds": []}]},
+        state={
+            "kaboo_memory": [
+                {
+                    "agentKey": "sql",
+                    "version": 1,
+                    "messages": stored,
+                    "interruptState": None,
+                    "agentState": None,
+                    "consumedMessageIds": [],
+                }
+            ]
+        },
     )
 
     assert not r.errored()

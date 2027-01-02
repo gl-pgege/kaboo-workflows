@@ -117,7 +117,9 @@ def _text_of(message: Any) -> str:
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return "\n".join(part.text for part in content if isinstance(part, TextInputContent) and part.text)
+        return "\n".join(
+            part.text for part in content if isinstance(part, TextInputContent) and part.text
+        )
     return ""
 
 
@@ -141,9 +143,25 @@ def _closing_results(state: _InterruptState, answers: dict[str, str]) -> dict[st
         if use_id in done:
             blocks.append({"toolResult": done[use_id]})
         elif use_id in answers:
-            blocks.append({"toolResult": {"toolUseId": use_id, "status": "success", "content": [{"text": answers[use_id]}]}})
+            blocks.append(
+                {
+                    "toolResult": {
+                        "toolUseId": use_id,
+                        "status": "success",
+                        "content": [{"text": answers[use_id]}],
+                    }
+                }
+            )
         else:
-            blocks.append({"toolResult": {"toolUseId": use_id, "status": "error", "content": [{"text": SKIPPED_RESULT}]}})
+            blocks.append(
+                {
+                    "toolResult": {
+                        "toolUseId": use_id,
+                        "status": "error",
+                        "content": [{"text": SKIPPED_RESULT}],
+                    }
+                }
+            )
     return {"role": "user", "content": blocks} if blocks else None
 
 
@@ -162,7 +180,9 @@ def _open_calls(messages: list[Any]) -> list[str]:
         return [
             block["toolUse"]["toolUseId"]
             for block in message.get("content") or []
-            if isinstance(block, dict) and isinstance(block.get("toolUse"), dict) and block["toolUse"].get("toolUseId") not in answered
+            if isinstance(block, dict)
+            and isinstance(block.get("toolUse"), dict)
+            and block["toolUse"].get("toolUseId") not in answered
         ]
     return []
 
@@ -176,12 +196,22 @@ def close_open_calls(messages: list[Any], text: str) -> list[Any] | None:
     open_ids = _open_calls(messages)
     if not open_ids:
         return None
-    closing = [{"toolResult": {"toolUseId": use_id, "status": "error", "content": [{"text": text}]}} for use_id in open_ids]
+    closing = [
+        {"toolResult": {"toolUseId": use_id, "status": "error", "content": [{"text": text}]}}
+        for use_id in open_ids
+    ]
     copied = copy.deepcopy(messages)
-    at = max(i for i, m in enumerate(copied) if isinstance(m, dict) and m.get("role") == "assistant")
+    at = max(
+        i for i, m in enumerate(copied) if isinstance(m, dict) and m.get("role") == "assistant"
+    )
     following = copied[at + 1] if at + 1 < len(copied) else None
-    if isinstance(following, dict) and following.get("role") == "user" and any(
-        isinstance(block, dict) and "toolResult" in block for block in following.get("content") or []
+    if (
+        isinstance(following, dict)
+        and following.get("role") == "user"
+        and any(
+            isinstance(block, dict) and "toolResult" in block
+            for block in following.get("content") or []
+        )
     ):
         following["content"] = [*following["content"], *closing]
     else:
@@ -223,12 +253,18 @@ async def prepare_entry(
     running_entry(thread_id, agent)
     agent.messages = copy.deepcopy(exchange.inbound.get(key, []))
     saved_state = exchange.interrupt_states.get(key)
-    if isinstance(saved_state, dict) and all(name in saved_state for name in _REQUIRED_INTERRUPT_KEYS):
+    if isinstance(saved_state, dict) and all(
+        name in saved_state for name in _REQUIRED_INTERRUPT_KEYS
+    ):
         agent._interrupt_state = _InterruptState.from_dict(saved_state)
     for name, value in (exchange.agent_states.get(key) or {}).items():
         agent.state.set(name, value)
 
-    fresh = [message for message in input_data.messages or [] if getattr(message, "id", None) not in exchange.consumed]
+    fresh = [
+        message
+        for message in input_data.messages or []
+        if getattr(message, "id", None) not in exchange.consumed
+    ]
     people = [message for message in fresh if getattr(message, "role", None) == "user"]
     answers = [message for message in fresh if getattr(message, "role", None) == "tool"]
     consumed = [message.id for message in [*people, *answers]]
@@ -241,7 +277,10 @@ async def prepare_entry(
 
     if interrupted and people and not input_data.resume:
         # A new message instead of an answer: close what was waiting, keeping answers already given.
-        given = {getattr(m, "tool_call_id", ""): _text_of(m) or str(getattr(m, "content", "")) for m in answers}
+        given = {
+            getattr(m, "tool_call_id", ""): _text_of(m) or str(getattr(m, "content", ""))
+            for m in answers
+        }
         closing = _closing_results(state, given)
         if closing is not None:
             agent.messages.append(closing)
@@ -250,7 +289,11 @@ async def prepare_entry(
                 result = block["toolResult"]
                 if result["toolUseId"] in given:
                     continue
-                text = " ".join(item.get("text", "") for item in result.get("content", []) if isinstance(item, dict))
+                text = " ".join(
+                    item.get("text", "")
+                    for item in result.get("content", [])
+                    if isinstance(item, dict)
+                )
                 exchange.put_event(
                     ToolCallResultEvent(
                         type=AGUIEventType.TOOL_CALL_RESULT,
@@ -265,8 +308,16 @@ async def prepare_entry(
         state.deactivate()
         _skip_other_agents(exchange, key)
         if skipped:
-            exchange.put_event(CustomEvent(type=AGUIEventType.CUSTOM, name=SKIPPED_EVENT, value={"interruptIds": skipped}))
-        logger.info("thread=<%s>, skipped=<%d> | a new message skipped what was waiting", thread_id, len(skipped))
+            exchange.put_event(
+                CustomEvent(
+                    type=AGUIEventType.CUSTOM, name=SKIPPED_EVENT, value={"interruptIds": skipped}
+                )
+            )
+        logger.info(
+            "thread=<%s>, skipped=<%d> | a new message skipped what was waiting",
+            thread_id,
+            len(skipped),
+        )
         answers = []
         interrupted = False
 
