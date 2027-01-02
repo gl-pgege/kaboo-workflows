@@ -32,6 +32,7 @@ import sys
 from dataclasses import dataclass
 from typing import Any, cast
 
+from ag_ui.core import TokenUsage
 from strands import Agent
 from strands.hooks import HookProvider, HookRegistry
 from strands.hooks.events import AfterInvocationEvent, BeforeInvocationEvent, MessageAddedEvent
@@ -68,6 +69,26 @@ _SUMMARY_INSTRUCTIONS = (
     "figure and open issue, writing IDs and figures exactly as they appear. Leave out "
     "greetings, repetition and reasoning that led nowhere. Reply with the summary alone."
 )
+
+
+def _record_usage(model: Model, result: Any) -> None:
+    """Count the summarizer's tokens in the run's usage (the run's ``RUN_FINISHED.usage``)."""
+    exchange = get_history_exchange()
+    usage = getattr(getattr(result, "metrics", None), "accumulated_usage", None)
+    if exchange is None or not isinstance(usage, dict):
+        return
+    config = model.get_config() if hasattr(model, "get_config") else {}
+    model_id = config.get("model_id") if isinstance(config, dict) else None
+    exchange.usage.append(
+        TokenUsage(
+            model=str(model_id) if model_id else None,
+            input_tokens=usage.get("inputTokens") or 0,
+            output_tokens=usage.get("outputTokens") or 0,
+            total_tokens=usage.get("totalTokens") or 0,
+            cached_input_tokens=usage.get("cacheReadInputTokens") or None,
+            cache_write_input_tokens=usage.get("cacheWriteInputTokens") or None,
+        )
+    )
 
 
 def interrupt_state_of(agent: Any) -> dict[str, Any] | None:
@@ -322,6 +343,7 @@ class HistoryHook(HookProvider):
                 timeout=SUMMARY_TIMEOUT_SECONDS,
             )
             summary = str(result).strip()
+            _record_usage(summarizer, result)
         except Exception:
             logger.warning(
                 "key=<%s>, thread=<%s>, run=<%s> | summarising earlier calls failed; "

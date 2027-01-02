@@ -116,6 +116,14 @@ async def test_the_oldest_calls_fold_into_a_leading_summary_pair_and_the_newest_
     assert memory[2:] == _call(4, "Report 4.")
 
 
+async def test_the_summarizers_tokens_count_in_the_runs_usage() -> None:
+    exchange, _, _ = await _hand_back(_four_calls(), ScriptedModel(final_text=SUMMARY))
+    await exchange.settle(5)
+
+    assert len(exchange.usage) == 1
+    assert exchange.usage[0].total_tokens > 0
+
+
 async def test_the_newest_calls_that_fit_compact_to_are_kept() -> None:
     summarizer = ScriptedModel(final_text=SUMMARY)
 

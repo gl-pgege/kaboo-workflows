@@ -147,6 +147,64 @@ def _closing_results(state: _InterruptState, answers: dict[str, str]) -> dict[st
     return {"role": "user", "content": blocks} if blocks else None
 
 
+def _open_calls(messages: list[Any]) -> list[str]:
+    """The ids of the last assistant message's tool calls that have no result after it."""
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            continue
+        answered = {
+            block["toolResult"].get("toolUseId")
+            for later in messages[index + 1 :]
+            for block in (later.get("content") or [] if isinstance(later, dict) else [])
+            if isinstance(block, dict) and isinstance(block.get("toolResult"), dict)
+        }
+        return [
+            block["toolUse"]["toolUseId"]
+            for block in message.get("content") or []
+            if isinstance(block, dict) and isinstance(block.get("toolUse"), dict) and block["toolUse"].get("toolUseId") not in answered
+        ]
+    return []
+
+
+def close_open_calls(messages: list[Any], text: str) -> list[Any] | None:
+    """The messages with every open call closed by ``text`` (an error result), or ``None`` when none is open.
+
+    Results join the user message right after the calls when it already holds some (a model needs every
+    result of a batch in that one message), and make a new one otherwise.
+    """
+    open_ids = _open_calls(messages)
+    if not open_ids:
+        return None
+    closing = [{"toolResult": {"toolUseId": use_id, "status": "error", "content": [{"text": text}]}} for use_id in open_ids]
+    copied = copy.deepcopy(messages)
+    at = max(i for i, m in enumerate(copied) if isinstance(m, dict) and m.get("role") == "assistant")
+    following = copied[at + 1] if at + 1 < len(copied) else None
+    if isinstance(following, dict) and following.get("role") == "user" and any(
+        isinstance(block, dict) and "toolResult" in block for block in following.get("content") or []
+    ):
+        following["content"] = [*following["content"], *closing]
+    else:
+        copied.insert(at + 1, {"role": "user", "content": closing})
+    return copied
+
+
+def _skip_other_agents(exchange: HistoryExchange, entry_key: str) -> None:
+    """Close what every other agent was waiting on when a new message skips the entry's wait.
+
+    A delegate paused on an approval holds an unanswered call in its own memory; left open, its next
+    model call would be refused. Its interrupt state goes with it (the host no longer resumes it).
+    """
+    for key, messages in exchange.inbound.items():
+        if key == entry_key:
+            continue
+        closed = close_open_calls(list(messages), SKIPPED_RESULT)
+        if closed is None and not exchange.interrupt_states.get(key):
+            continue
+        exchange.outbound[key] = closed if closed is not None else list(messages)
+        exchange.sync(key, exchange.outbound[key], interrupt_state=None)
+
+
 async def prepare_entry(
     agui_agent: Any,
     input_data: RunAgentInput,
@@ -205,6 +263,7 @@ async def prepare_entry(
                 consumed.append(f"{result['toolUseId']}-result")
         skipped = list(state.interrupts)
         state.deactivate()
+        _skip_other_agents(exchange, key)
         if skipped:
             exchange.put_event(CustomEvent(type=AGUIEventType.CUSTOM, name=SKIPPED_EVENT, value={"interruptIds": skipped}))
         logger.info("thread=<%s>, skipped=<%d> | a new message skipped what was waiting", thread_id, len(skipped))

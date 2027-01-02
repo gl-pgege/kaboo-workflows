@@ -112,7 +112,7 @@ from ._client_tools import (
 from ._interrupts import browser_resume_entries
 from ._memory import CANCEL_PROP, NothingToResume, cancel_run, memory_emitter, prepare_entry, running_entry, take_memory
 from ._sessions import inbound_paused, sessions_delta
-from ._subagents import RunEvents, ToolOutcomes, split_subagent_messages
+from ._subagents import RunEvents, ToolOutcomes, merge_usage, split_subagent_messages
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
@@ -422,6 +422,9 @@ async def _consume_run(
                     "interrupt"
                 ) or (parked is not None and bridge.is_interrupt_active(parked))
                 await _finish_memory(exchange, memory_key, produced, compact=not paused)
+                if exchange.usage and (usage := merge_usage(getattr(agui_event, "usage", None), exchange.usage)):
+                    # What compaction spent is part of the run's cost.
+                    agui_event = agui_event.model_copy(update={"usage": usage})
                 if (delta := sessions_delta()) is not None:
                     await merged.put(delta)
                 # A paused (interrupt) run resumes and closes its own calls, so

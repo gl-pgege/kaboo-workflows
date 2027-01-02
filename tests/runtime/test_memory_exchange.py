@@ -7,7 +7,14 @@ from typing import Any
 from ag_ui.core import RunAgentInput
 
 from kaboo_workflows._context import HistoryExchange, json_form
-from kaboo_workflows.adapters._memory import MEMORY_EVENT, MEMORY_STATE_KEY, take_memory
+from kaboo_workflows.adapters._memory import (
+    MEMORY_EVENT,
+    MEMORY_STATE_KEY,
+    SKIPPED_RESULT,
+    _skip_other_agents,
+    close_open_calls,
+    take_memory,
+)
 
 
 def _user(text: str) -> dict[str, Any]:
@@ -106,6 +113,40 @@ def test_bytes_go_on_the_wire_encoded_and_come_back_the_same():
     encoded = change["messages"][0]["content"][0]["image"]["source"]["bytes"]
     assert not isinstance(encoded, bytes)
     assert json_form([picture]) == [picture]
+
+
+def _call(*ids: str) -> dict[str, Any]:
+    return {"role": "assistant", "content": [{"toolUse": {"toolUseId": i, "name": "t", "input": {}}} for i in ids]}
+
+
+def _results(*ids: str) -> dict[str, Any]:
+    return {"role": "user", "content": [{"toolResult": {"toolUseId": i, "status": "success", "content": [{"text": "ok"}]}} for i in ids]}
+
+
+def test_open_calls_are_closed_in_the_results_message_after_them():
+    closed = close_open_calls([_user("go"), _call("a", "b"), _results("a")], "Skipped")
+    assert closed is not None
+    assert [block["toolResult"]["toolUseId"] for block in closed[-1]["content"]] == ["a", "b"]
+    assert closed[-1]["content"][1]["toolResult"]["status"] == "error"
+    assert close_open_calls([_user("go"), _call("a"), _results("a"), _reply("done")], "Skipped") is None
+
+
+def test_a_skip_closes_what_every_other_agent_was_waiting_on():
+    exchange = HistoryExchange.from_memory(
+        [
+            _memory("assistant", [_user("hi")]),
+            _memory("assistant.researcher", [_user("brief"), _call("x")], interruptState={"interrupts": {"i": {}}, "context": {}, "activated": True}),
+            _memory("assistant.writer", [_user("brief"), _reply("done")]),
+        ]
+    )
+    sent = _collect(exchange)
+
+    _skip_other_agents(exchange, "assistant")
+
+    (change,) = _changes(sent)
+    assert change["agentKey"] == "assistant.researcher"
+    assert change["messages"][-1]["content"][0]["toolResult"]["content"][0]["text"] == SKIPPED_RESULT
+    assert change["interruptState"] is None
 
 
 def test_the_memory_never_goes_past_the_adapter():

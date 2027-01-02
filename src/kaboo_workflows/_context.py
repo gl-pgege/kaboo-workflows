@@ -90,6 +90,8 @@ class HistoryExchange:
     """Whether the run's ``RUN_STARTED`` is out: events made before it wait in :attr:`early`."""
     early: list[Any] = field(default_factory=list)
     """Events made before the run started (preparing the agent), delivered right after ``RUN_STARTED``."""
+    usage: list[Any] = field(default_factory=list)
+    """Tokens compaction spent (the summarizer's ``TokenUsage``), counted in the run's usage."""
 
     def put_event(self, event: Any) -> None:
         """Put an event on the run's stream, holding it until the run has started (a stream opens with ``RUN_STARTED``)."""
