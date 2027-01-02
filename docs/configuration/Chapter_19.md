@@ -6,7 +6,7 @@
 
 Your frontend can attach things to a message — an uploaded PDF, a screenshot, or a pointer to some entity like a database table or a dashboard. kaboo-workflows calls all of these **references**, and this chapter is about getting them to the agents that need them.
 
-By default, only the **entry** agent sees an attachment (that is handled automatically by the AG-UI layer). But in a pipeline the agent that actually needs the file is often a sub-agent three hops in. The `attachments:` config makes references reach any agent you choose — as a lightweight text **manifest**, an on-demand **tool**, or fully **inline** media that a vision model can literally see.
+No agent sees an attached file by itself: each file part reaches the AG-UI layer as a note, `[Attached file: <name>]`, and the file reaches a model only as configured here (since 0.38; before, the AG-UI layer handed every file to the entry agent — see [Upgrading](../upgrading.md#038)). In a pipeline the agent that actually needs the file is often a sub-agent three hops in. The `attachments:` config makes references reach any agent you choose — as a lightweight text **manifest**, an on-demand **tool**, or fully **inline** media that a vision model can literally see.
 
 ## The two kinds of reference
 
@@ -23,7 +23,7 @@ Each in-scope agent runs in one of three modes:
 
 - **`reference`** (baseline) — the agent gets a text manifest of what exists, plus (if enabled) the shared tool to fetch/resolve on demand. Cheap; never materializes bytes.
 - **`inline`** (per-agent opt-in) — the agent *additionally* receives resolved media as strands `ContentBlock`s, so a vision/doc-capable model sees the file directly. Heavier — use only where a model must look at the pixels.
-- **`none`** — the agent is excluded; no manifest, no tool.
+- **`none`** — the agent is excluded; no manifest, no tool. It sees only the note that a file was attached.
 
 The manifest says *what exists*; the tool lets the agent *act*; inline lets the model *see*.
 
@@ -62,7 +62,7 @@ agents:
 ## How it flows
 
 1. **Frontend** (kaboo-react) mints a stable id per reference. Files added from the shared **+** / **@** popover become `InputContent` parts with `kaboo_id` / `kaboo_kind` / `kaboo_name` in the part metadata; objects picked from the same popover go into `state.kaboo_references`. Both render as inline chips in the input.
-2. **`kaboo_endpoint`** parses both the message content parts and `state.kaboo_references` into a request-scoped registry (`set_references`).
+2. **`kaboo_endpoint`** parses both the message content parts and `state.kaboo_references` into a request-scoped registry (`set_references`), then runs on a copy of the input whose file parts are notes (`[Attached file: <name>]`), so the AG-UI → strands conversion never fetches a file.
 3. **`ReferenceHook`** (wired per in-scope agent) injects the manifest into the agent's system prompt on `BeforeInvocationEvent`, and — for `inline` agents — prepends resolved `ContentBlock`s on `BeforeModelCallEvent`.
 4. The agent reads an id from the manifest and calls `fetch_attachment(id)` (files) or your MCP tool (custom kinds).
 
@@ -128,8 +128,7 @@ attachments:
   `kind: "attachment"` are files, not custom objects. When they carry a
   `meta.url` — or this template can synthesize one from the id — they are
   upgraded to fetchable attachment transport, so `fetch_attachment` works on
-  **every** turn, not only the first (where the file also rides the message as
-  a multimodal part).
+  **every** turn, not only the turn it was attached on.
 
 Hosts with several authenticated stores or non-HTTP retrieval can go further
 and register a custom strategy in code — it receives the full `Reference` for
@@ -145,9 +144,8 @@ set_reference_fetcher(my_fetcher)  # once at startup, before serving
 ```
 
 The registered fetcher applies everywhere bytes are resolved: the
-`fetch_attachment` tool, `inline` media resolution, and the entry message's
-multimodal parts (kaboo routes ag-ui-strands' internal fetch through the same
-funnel).
+`fetch_attachment` tool and `inline` media resolution. ag-ui-strands never
+fetches a message's files.
 
 ## Inline media requirements
 

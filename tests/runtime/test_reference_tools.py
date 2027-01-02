@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Iterator
-from typing import Any, cast
 
 import pytest
 
@@ -169,24 +168,6 @@ def test_fetch_office_and_parameterised_types_reopen_as_documents(mime_type, fmt
     out = _call(fetch_attachment, reference_id="f")
     assert out["status"] == "success", out
     assert any(block.get("document", {}).get("format") == fmt for block in out["content"])
-
-
-def test_agui_fetch_shim_takes_agui_s_policy_and_budget(monkeypatch):
-    from ag_ui_strands import utils as agui_utils
-
-    from kaboo_workflows.tools import fetching
-
-    seen = []
-    monkeypatch.setattr(
-        fetching, "fetch_reference_bytes", lambda url, **_: seen.append(url) or b"ok"
-    )
-    monkeypatch.setattr(agui_utils, "_fetch_url_bytes", agui_utils._fetch_url_bytes)
-    fetching.install_agui_strands_fetch()
-    shim = agui_utils._fetch_url_bytes
-    # ag-ui hands over its policy and budget objects; the shim only has to accept them.
-    policy, budget = cast(Any, object()), cast(Any, object())
-    assert shim("https://example.com/a.png", policy, budget) == b"ok"
-    assert seen == ["https://example.com/a.png"]
 
 
 @pytest.mark.parametrize(

@@ -42,6 +42,7 @@ from ag_ui.core import (
     RunErrorEvent,
     RunStartedEvent,
     StateCapabilities,
+    TextInputContent,
     ToolCallResultEvent,
     ToolsCapabilities,
 )
@@ -92,7 +93,6 @@ from kaboo_workflows.telemetry import init_telemetry
 from kaboo_workflows.tools.fetching import (
     ConfiguredReferenceFetcher,
     get_attachment_url_template,
-    install_agui_strands_fetch,
     set_attachment_url_template,
     set_reference_fetcher,
 )
@@ -310,6 +310,36 @@ def _parse_references(input_data: RunAgentInput) -> list[Reference]:
     return refs
 
 
+def _without_file_parts(input_data: RunAgentInput) -> RunAgentInput:
+    """A copy of the run input whose user messages carry a note in place of each file part.
+
+    Files reach the model only through the references parsed from the original
+    input: the manifest (``reference`` and ``inline`` agents), the media itself
+    (``inline`` agents, once, for the newest message's files) and the fetch tool.
+    ag-ui-strands would otherwise fetch every file part it can resolve, in the
+    newest message and in replayed history, and hand the bytes to the entry
+    agent whatever its ``attachments:`` say. The note keeps a file-only message
+    non-empty and tells the model, in history too, that a file came with it.
+    """
+    copied = input_data.model_copy(deep=True)
+    for message in copied.messages or []:
+        content = getattr(message, "content", None)
+        if getattr(message, "role", None) != "user" or not isinstance(content, list):
+            continue
+        parts: list[Any] = []
+        for i, part in enumerate(content):
+            ptype = getattr(part, "type", None)
+            if ptype not in _ATTACHMENT_PART_TYPES:
+                parts.append(part)
+                continue
+            meta = getattr(part, "metadata", None)
+            meta = meta if isinstance(meta, dict) else {}
+            name = meta.get("kaboo_name") or meta.get("filename") or f"{ptype}-{i}"
+            parts.append(TextInputContent(type="text", text=f"[Attached file: {name}]"))
+        cast(Any, message).content = parts
+    return copied
+
+
 async def _consume_run(
     agui_agent: StrandsAgent,
     input_data: RunAgentInput,
@@ -509,6 +539,9 @@ def _add_kaboo_endpoint(
         # tools can inject the manifest / resolve pointers. Set before any task
         # is created so the run task inherits the same list.
         set_references(_parse_references(input_data))
+        # From here on the run works on a copy whose file parts are notes: the
+        # references above are the only way files reach the model.
+        input_data = _without_file_parts(input_data)
         # The host's per-run side channel (AG-UI forwardedProps): run-scoped
         # credentials, per-run agent config, tenant context. Bound before any
         # task is created so host tools/hooks and built-in features read the
@@ -662,8 +695,9 @@ def _install_reference_fetching(app_config: Any) -> None:
     Builds a :class:`ConfiguredReferenceFetcher` when ``attachments.base_url``
     or ``attachments.authorization`` is set (a host-registered fetcher via
     ``set_reference_fetcher`` is respected and not overwritten), registers the
-    ``content_url_template`` for object-reference upgrades, and routes
-    ag-ui-strands' media fetching through the same funnel.
+    ``content_url_template`` for object-reference upgrades. ag-ui-strands never
+    fetches a message's files (see :func:`_without_file_parts`), so this funnel
+    is the only one.
     """
     attachments = getattr(app_config, "attachments", None)
     base_url = getattr(attachments, "base_url", None)
@@ -675,7 +709,6 @@ def _install_reference_fetching(app_config: Any) -> None:
             ConfiguredReferenceFetcher(base_url=base_url, authorization=authorization)
         )
     set_attachment_url_template(getattr(attachments, "content_url_template", None))
-    install_agui_strands_fetch()
 
 
 @dataclass

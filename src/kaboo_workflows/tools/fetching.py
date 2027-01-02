@@ -20,10 +20,6 @@ Hosts whose files live behind an authenticated route have two options:
 The registered fetcher runs inside the request context, so it may read
 per-run values (e.g. a run-scoped token) via
 :func:`~kaboo_workflows._context.get_forwarded_props`.
-
-:func:`install_agui_strands_fetch` routes ag-ui-strands' entry-message media
-fetching through the same funnel, so first-turn inline attachments and
-later-turn ``fetch_attachment`` calls behave identically.
 """
 
 from __future__ import annotations
@@ -55,8 +51,7 @@ class ReferenceFetcher(Protocol):
 
     Implementations return ``None`` on any failure (the caller treats the
     reference as unresolvable). ``reference`` is provided when the fetch is on
-    behalf of a parsed reference; URL-only call sites (entry-message media
-    parts) pass ``None``.
+    behalf of a parsed reference; URL-only call sites pass ``None``.
     """
 
     def __call__(self, url: str, *, reference: Reference | None = None) -> bytes | None: ...
@@ -179,28 +174,3 @@ def set_attachment_url_template(template: str | None) -> None:
 def get_attachment_url_template() -> str | None:
     """Return the registered attachment content URL template (or ``None``)."""
     return _attachment_url_template
-
-
-def install_agui_strands_fetch() -> None:
-    """Route ag-ui-strands' media fetching through the kaboo fetcher.
-
-    ag-ui-strands fetches entry-message media parts (``InputContentUrlSource``
-    and media items) with a bare ``urlopen``. This rebinding sends those
-    fetches through :func:`fetch_reference_bytes` so a registered fetcher (and
-    the default's scheme guard + size cap) applies to first-turn inline media
-    exactly as it does to ``fetch_attachment``.
-
-    ag-ui-strands is a third-party package with no fetch extension point; this
-    module-attribute rebinding is intentionally centralized here (pinned to the
-    dependency version, covered by tests) instead of leaking into host apps.
-    Both call sites resolve the module global by name at call time, so
-    rebinding is effective regardless of import order.
-    """
-    from ag_ui_strands import utils as agui_utils
-
-    # ag-ui-strands 1.2 calls it with its fetch policy and per-run budget too; kaboo's fetcher applies its own scheme
-    # guard and size cap instead.
-    def _fetch(url: str, policy: object = None, budget: object = None) -> bytes | None:
-        return fetch_reference_bytes(url)
-
-    agui_utils._fetch_url_bytes = _fetch  # ty: ignore[invalid-assignment]

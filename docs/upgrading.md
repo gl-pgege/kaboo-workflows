@@ -10,6 +10,36 @@ for an approval. Features that span the stack light up once every piece is
 upgraded — see
 [Upgrading the stack](https://gl-pgege.github.io/kaboo-docs/start-here/#upgrading-the-stack).
 
+## 0.38
+
+0.38 makes `attachments:` the only way files reach a model. **Breaking** for
+apps whose entry agent looks at attached files without `inline`.
+
+### The entry agent no longer sees attached files by itself
+
+**Who:** apps whose entry agent reads attached pictures or documents directly,
+with `attachments` left at `reference` (the default) or `none`.
+
+Until 0.37, ag-ui-strands fetched every file part in the messages and handed
+the bytes to the entry agent, whatever its `attachments:` said, so a
+`reference` or even `none` entry agent saw the files (and a file it could not
+fetch failed a file-only message with `MEDIA_RESOLUTION_FAILED`). Now each file
+part reaches ag-ui-strands as a note, `[Attached file: <name>]`, and files reach
+a model only through the references: the manifest (`reference`, `inline`), the
+media itself once, for the newest message (`inline`), or `fetch_attachment`
+(`tool: true`). Earlier messages' files are no longer re-sent on every turn.
+
+To keep an entry agent looking at files, make it `inline`:
+
+```diff
+ agents:
+   orchestrator:
++    attachments: inline
+```
+
+`install_agui_strands_fetch` is removed: ag-ui-strands no longer fetches a
+message's files, so there is nothing to route.
+
 ## 0.32
 
 0.32 keeps a sub-agent's long tool results valid JSON and marks the tool calls

@@ -20,7 +20,6 @@ from kaboo_workflows.tools.fetching import (
     default_fetch,
     fetch_reference_bytes,
     get_reference_fetcher,
-    install_agui_strands_fetch,
     set_reference_fetcher,
 )
 
@@ -130,19 +129,3 @@ def test_own_origin_requires_path_boundary(monkeypatch: pytest.MonkeyPatch):
     )
     fetcher("https://api.example.com.evil.io/attachments/a1/content")
     assert calls[0][1] is None
-
-
-def test_install_agui_strands_fetch_routes_through_registered_fetcher():
-    from ag_ui_strands import utils as agui_utils
-
-    original = agui_utils._fetch_url_bytes
-    try:
-        install_agui_strands_fetch()
-
-        def fetcher(url: str, *, reference: Reference | None = None) -> bytes | None:
-            return b"routed:" + url.encode()
-
-        set_reference_fetcher(fetcher)
-        assert agui_utils._fetch_url_bytes("https://x/y") == b"routed:https://x/y"
-    finally:
-        agui_utils._fetch_url_bytes = original

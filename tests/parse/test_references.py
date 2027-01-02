@@ -7,6 +7,8 @@ object references come from ``state.kaboo_references``.
 
 from __future__ import annotations
 
+from typing import cast
+
 from ag_ui.core import (
     ImageInputContent,
     InputContentDataSource,
@@ -16,7 +18,7 @@ from ag_ui.core import (
     UserMessage,
 )
 
-from kaboo_workflows.adapters.agui import _parse_references
+from kaboo_workflows.adapters.agui import _parse_references, _without_file_parts
 
 
 def _run_input(messages, state=None) -> RunAgentInput:
@@ -100,3 +102,44 @@ def test_combines_attachments_and_objects():
 def test_plain_text_message_yields_no_attachment_refs():
     msg = UserMessage(id="m5", content="just text")
     assert _parse_references(_run_input([msg])) == []
+
+
+def _picture(part_id: str, name: str) -> ImageInputContent:
+    return ImageInputContent(
+        source=InputContentUrlSource(value=f"https://x/{part_id}", mime_type="image/png"),
+        metadata={"kaboo_id": part_id, "kaboo_name": name},
+    )
+
+
+def _texts(message) -> list[str]:
+    assert isinstance(message.content, list)
+    assert all(isinstance(part, TextInputContent) for part in message.content)
+    return [cast(TextInputContent, part).text for part in message.content]
+
+
+def test_the_run_works_on_a_copy_whose_file_parts_are_notes():
+    # ag-ui-strands would fetch and hand the model any file part it can resolve;
+    # the references (parsed from the original) are the only way files reach it.
+    earlier = UserMessage(
+        id="m6", content=[TextInputContent(text="the tote"), _picture("f1", "tote.png")]
+    )
+    newest = UserMessage(id="m7", content=[_picture("f2", "product-catalog.xlsx")])
+    original = _run_input([earlier, newest])
+    refs = _parse_references(original)
+    run = _without_file_parts(original)
+
+    assert [(r.id, r.name) for r in refs] == [("f2", "product-catalog.xlsx")]
+    earlier_copy, newest_copy = run.messages
+    assert _texts(earlier_copy) == ["the tote", "[Attached file: tote.png]"]
+    # A message that was only a file still has content for the model.
+    assert _texts(newest_copy) == ["[Attached file: product-catalog.xlsx]"]
+    # The request itself is left as it came.
+    assert [part.type for part in cast(list, newest.content)] == ["image"]
+
+
+def test_messages_without_file_parts_pass_through_unchanged():
+    plain = UserMessage(id="m8", content="just text")
+    parts = UserMessage(id="m9", content=[TextInputContent(text="hello")])
+    run = _without_file_parts(_run_input([plain, parts]))
+    assert run.messages[0].content == "just text"
+    assert _texts(run.messages[1]) == ["hello"]
