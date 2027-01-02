@@ -187,9 +187,11 @@ async def prepare_entry(
         closing = _closing_results(state, given)
         if closing is not None:
             agent.messages.append(closing)
-            # The chat's cards close from the same results.
+            # The chat's cards close from the same results (the client already shows the answers it sent).
             for block in closing["content"]:
                 result = block["toolResult"]
+                if result["toolUseId"] in given:
+                    continue
                 text = " ".join(item.get("text", "") for item in result.get("content", []) if isinstance(item, dict))
                 exchange.put_event(
                     ToolCallResultEvent(
