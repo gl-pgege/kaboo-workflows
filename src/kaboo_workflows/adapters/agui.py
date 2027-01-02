@@ -548,7 +548,7 @@ def _add_kaboo_endpoint(
     run from the config it submitted.
     """
 
-    @app.post(path)
+    @app.post(path, response_model=None)
     async def kaboo_endpoint(input_data: RunAgentInput, request: Request) -> StreamingResponse | JSONResponse:
         # ag_ui's EventEncoder(accept: str = None) is mis-stubbed (default None
         # but annotated str); passing the optional Accept header through is correct.
@@ -772,7 +772,6 @@ def _build_session(
     app_config: AppConfig,
     infra: ResolvedInfra,
     *,
-    session_id: str | None = None,
     mcp_clients: MCPLifecycle | None = None,
     transient: bool = False,
 ) -> AguiSession:
@@ -786,7 +785,6 @@ def _build_session(
     Args:
         app_config: The validated config for this session. May differ per run.
         infra: Shared models and MCP servers.
-        session_id: Conversation id, threaded into per-agent session managers.
         mcp_clients: Client sessions this session owns and should close with it.
         transient: Whether the session is closed when its run ends.
 
@@ -796,7 +794,7 @@ def _build_session(
     Raises:
         TypeError: If the entry node is an unsupported orchestration type.
     """
-    resolved = load_session(app_config, infra, session_id=session_id)
+    resolved = load_session(app_config, infra)
     entry = resolved.entry
     entry_name = _resolve_entry_name(entry, resolved)
     event_queue = resolved.wire_event_queue()
@@ -888,7 +886,7 @@ class _ConversationSessions:
         thread_id = input_data.thread_id or bridge.DEFAULT_THREAD
         session = self._sessions.get(thread_id)
         if session is None:
-            session = _build_session(self._app_config, self._infra, session_id=thread_id)
+            session = _build_session(self._app_config, self._infra)
             self._sessions[thread_id] = session
             while len(self._sessions) > self._limit:
                 self._sessions.popitem(last=False)
@@ -941,7 +939,6 @@ def _make_session_resolver(
         return _build_session(
             run_config,
             replace(infra, clients=clients.clients, mcp_lifecycle=clients),
-            session_id=input_data.thread_id or bridge.DEFAULT_THREAD,
             mcp_clients=clients,
             transient=True,
         )

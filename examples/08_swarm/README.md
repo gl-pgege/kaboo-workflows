@@ -41,10 +41,6 @@ flow.
 **`max_handoffs` prevents infinite loops.** If agents keep handing off without
 converging, the swarm stops after `max_handoffs` transfers.
 
-**Swarm agents can't have a session manager.** If you have a global `session_manager:`,
-any agent used in a swarm must opt out with `session_manager: ~`. This is a strands
-limitation — may be lifted in the future.
-
 ## Prerequisites
 
 - AWS credentials configured (`aws configure` or environment variables)

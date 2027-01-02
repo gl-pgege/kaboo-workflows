@@ -2,7 +2,7 @@
 
 **Everything you need to know about writing kaboo-workflows YAML configs — from zero to production.**
 
-kaboo-workflows lets you describe entire multi-agent systems in YAML and get back live, fully wired strands objects. This guide walks you through every configuration option, from the simplest one-agent setup to nested multi-orchestration systems with MCP servers, hooks, session persistence, conditional graph pipelines, and multi-file configs.
+kaboo-workflows lets you describe entire multi-agent systems in YAML and get back live, fully wired strands objects. This guide walks you through every configuration option, from the simplest one-agent setup to nested multi-orchestration systems with MCP servers, hooks, conditional graph pipelines, and multi-file configs.
 
 No prior YAML expertise required. We start simple and build up.
 
@@ -16,7 +16,7 @@ No prior YAML expertise required. We start simple and build up.
 4. [YAML Anchors — DRY Config Blocks](Chapter_04.md)
 5. [Tools — Giving Agents Superpowers](Chapter_05.md)
 6. [Hooks — Middleware for Agents](Chapter_06.md)
-7. [Session Persistence — Memory That Survives Restarts](Chapter_07.md)
+7. [Memory — Kept by the Host](Chapter_07.md)
 8. [Conversation Managers — Controlling Context Windows](Chapter_08.md)
 9. [MCP — External Tool Servers](Chapter_09.md)
 10. [Orchestrations — Multi-Agent Systems](Chapter_10.md)

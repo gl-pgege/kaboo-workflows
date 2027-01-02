@@ -9,7 +9,6 @@ adapter, and each seam is documented as "depends on internal".
 
 from __future__ import annotations
 
-import inspect
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
@@ -40,12 +39,10 @@ async def ensure_thread_agent(agui_agent: StrandsAgent, input_data: Any) -> Any:
     pending gate — losing an approval to nothing more than a restart.
 
     Mirrors the construction in ``StrandsAgent.run()`` so a seeded agent is
-    indistinguishable from one ag-ui-strands would have built itself, including
-    the per-thread session manager.
+    indistinguishable from one ag-ui-strands would have built itself.
 
     DEPENDS ON ag-ui-strands internals: ``_agents_by_thread``, ``_model``,
-    ``_system_prompt``, ``_tools``, ``_agent_kwargs``, ``_hooks`` and
-    ``config.session_manager_provider``.
+    ``_system_prompt``, ``_tools``, ``_agent_kwargs`` and ``_hooks``.
     """
     thread_id = getattr(input_data, "thread_id", None) or DEFAULT_THREAD
     existing = agui_agent._agents_by_thread.get(thread_id)
@@ -53,13 +50,6 @@ async def ensure_thread_agent(agui_agent: StrandsAgent, input_data: Any) -> Any:
         return existing
 
     from strands import Agent as StrandsAgentCore
-
-    session_manager = None
-    provider = getattr(agui_agent.config, "session_manager_provider", None)
-    if provider is not None:
-        session_manager = provider(input_data)
-        if inspect.isawaitable(session_manager):
-            session_manager = await session_manager
 
     kwargs = dict(agui_agent._agent_kwargs)
     # Omitted rather than passed empty, as ag-ui-strands does: a future strands
@@ -70,7 +60,6 @@ async def ensure_thread_agent(agui_agent: StrandsAgent, input_data: Any) -> Any:
         model=agui_agent._model,
         system_prompt=agui_agent._system_prompt,
         tools=cast("list[Any]", agui_agent._tools),
-        session_manager=session_manager,
         **kwargs,
     )
     agui_agent._agents_by_thread[thread_id] = agent

@@ -32,7 +32,6 @@ chapter in the [Configuration reference](configuration/README.md)):
 | `mcp_clients` | Connections to MCP servers, which agents attach by name. |
 | `orchestrations` | How agents compose into a multi-agent system. |
 | `attachments` | How references (files + custom entities cited via `@`) reach agents. |
-| `session_manager` | Where conversation state persists between runs. |
 | `entry` | The root agent or orchestration a run starts from. **The only required key.** |
 
 Tools and hooks are not top-level sections — they are declared per agent, as

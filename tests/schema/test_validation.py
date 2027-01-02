@@ -177,3 +177,64 @@ def test_load_config_wraps_schema_failure_as_schema_validation_error():
     # 'agents' must be a mapping; a list is a schema violation.
     with pytest.raises(SchemaValidationError):
         load_config("agents: [not, a, mapping]\nentry: a")
+
+
+# ── session_manager: removed, and a config still setting it fails ──────────
+
+_SESSION_MANAGER = "session_manager: {provider: file}"
+
+
+@pytest.mark.parametrize(
+    ("body", "where"),
+    [
+        (f"agents: {{a: {{}}}}\nentry: a\n{_SESSION_MANAGER}", ""),
+        (f"agents:\n  a:\n    {_SESSION_MANAGER}\nentry: a", "agents -> a"),
+        (
+            "agents: {a: {}, b: {}}\n"
+            "orchestrations:\n"
+            "  o:\n"
+            "    mode: delegate\n"
+            "    entry_name: a\n"
+            "    connections: [{agent: b, description: d}]\n"
+            f"    {_SESSION_MANAGER}\n"
+            "entry: o",
+            "orchestrations -> o -> delegate",
+        ),
+        (
+            "agents: {a: {}, b: {}}\n"
+            "orchestrations:\n"
+            "  o:\n"
+            "    mode: swarm\n"
+            "    entry_name: a\n"
+            "    agents: [a, b]\n"
+            f"    {_SESSION_MANAGER}\n"
+            "entry: o",
+            "orchestrations -> o -> swarm",
+        ),
+        (
+            "agents: {a: {}, b: {}}\n"
+            "orchestrations:\n"
+            "  o:\n"
+            "    mode: graph\n"
+            "    entry_name: a\n"
+            "    edges: [{from: a, to: b}]\n"
+            f"    {_SESSION_MANAGER}\n"
+            "entry: o",
+            "orchestrations -> o -> graph",
+        ),
+    ],
+    ids=["global", "agent", "delegate", "swarm", "graph"],
+)
+def test_session_manager_at_any_level_fails_naming_the_replacement(body, where):
+    with pytest.raises(SchemaValidationError) as exc:
+        load_config(body)
+    message = str(exc.value)
+    assert f"'{where}'" in message
+    assert "session_manager was removed in 0.39" in message
+    assert "kaboo-runtime" in message
+    assert "docs/upgrading.md#039" in message
+
+
+def test_session_manager_set_to_null_fails_too():
+    with pytest.raises(ValidationError, match="session_manager was removed"):
+        agent_def(session_manager=None)

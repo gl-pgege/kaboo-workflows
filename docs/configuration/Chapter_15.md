@@ -40,7 +40,7 @@ These two events bracket every invocation. They are produced by the queue layer,
 
 | Event Type | Description | `data` payload |
 |------------|-------------|----------------|
-| `SESSION_START` | First event on the queue — emitted before any agent activity | `{"session_id": "<id or null>", "manifest": {SessionManifest}}` — agents, orchestrations, entry point, model info, session manager locations |
+| `SESSION_START` | First event on the queue — emitted before any agent activity | `{"session_id": "<id or null>", "manifest": {SessionManifest}}` — agents, orchestrations, entry point, model info |
 | `SESSION_END` | Last typed event before the stream closes | `{"session_id": "<id or null>"}` |
 
 The `SESSION_START` payload wraps the full wired topology snapshot together with the effective session id. Use the `manifest` key to restore conversation history, render an architecture diagram, or audit which models are in use — before any agent has run.

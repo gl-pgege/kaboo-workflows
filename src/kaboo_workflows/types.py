@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, Field
 from strands import Agent
@@ -171,76 +171,6 @@ class ModelDescriptor(BaseModel):
     provider: str
 
 
-class FileProviderDescriptor(BaseModel):
-    """Session manager descriptor for file-based storage.
-
-    Attributes:
-        provider: Literal "file".
-        session_id: The session identifier.
-        storage_dir: The filesystem directory where sessions are stored.
-    """
-
-    provider: Literal["file"]
-    session_id: str
-    storage_dir: str
-
-
-class S3ProviderDescriptor(BaseModel):
-    """Session manager descriptor for S3-based storage.
-
-    Attributes:
-        provider: Literal "s3".
-        session_id: The session identifier.
-        bucket: The S3 bucket name.
-        prefix: The S3 key prefix (empty string if no prefix).
-    """
-
-    provider: Literal["s3"]
-    session_id: str
-    bucket: str
-    prefix: str
-
-
-class AgentCoreProviderDescriptor(BaseModel):
-    """Session manager descriptor for AgentCore Memory storage.
-
-    Attributes:
-        provider: Literal "agentcore".
-        session_id: The session identifier.
-        memory_id: The AgentCore memory identifier.
-        actor_id: The AgentCore actor identifier.
-    """
-
-    provider: Literal["agentcore"]
-    session_id: str
-    memory_id: str
-    actor_id: str
-
-
-class CustomProviderDescriptor(BaseModel):
-    """Session manager descriptor for custom session manager implementations.
-
-    Attributes:
-        provider: Literal "custom".
-        session_id: The session identifier, or None if not available.
-        class_name: The fully-qualified class name of the session manager.
-    """
-
-    provider: Literal["custom"]
-    session_id: str | None
-    class_name: str
-
-
-SessionManagerDescriptor = Annotated[
-    FileProviderDescriptor
-    | S3ProviderDescriptor
-    | AgentCoreProviderDescriptor
-    | CustomProviderDescriptor,
-    Field(discriminator="provider"),
-]
-"""Discriminated union of session manager descriptors by provider type."""
-
-
 class AgentDescriptor(BaseModel):
     """Descriptor for a configured agent in the session.
 
@@ -248,13 +178,11 @@ class AgentDescriptor(BaseModel):
         name: The agent's configured name.
         description: The agent's description, or None.
         model: The agent's model descriptor.
-        session_manager: The agent's session manager descriptor, or None.
     """
 
     name: str
     description: str | None
     model: ModelDescriptor
-    session_manager: SessionManagerDescriptor | None
 
 
 class OrchestrationDescriptor(BaseModel):
@@ -263,7 +191,6 @@ class OrchestrationDescriptor(BaseModel):
     Attributes:
         name: The orchestration's configured name.
         kind: The orchestration kind ("delegate", "swarm", "graph", or "unknown").
-        session_manager: The orchestration's session manager descriptor, or None.
         nodes: List of nodes in the orchestration topology.
         edges: List of edges in the orchestration topology (None for swarm/delegate).
         entry_node_id: The entry node identifier(s), or None.
@@ -271,7 +198,6 @@ class OrchestrationDescriptor(BaseModel):
 
     name: str
     kind: str
-    session_manager: SessionManagerDescriptor | None
     nodes: list[NodeRef] = Field(default_factory=list)
     edges: list[EdgeRef] | None = None
     entry_node_id: str | None = None
@@ -310,11 +236,6 @@ __all__ = [
     "NodeRef",
     "EdgeRef",
     "ModelDescriptor",
-    "FileProviderDescriptor",
-    "S3ProviderDescriptor",
-    "AgentCoreProviderDescriptor",
-    "CustomProviderDescriptor",
-    "SessionManagerDescriptor",
     "AgentDescriptor",
     "OrchestrationDescriptor",
     "EntryDescriptor",

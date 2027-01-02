@@ -7,7 +7,6 @@ Each example is a self-contained folder with a `README.md`, `config.yaml`, and `
 | 01 | [01_minimal](./01_minimal/) | `load()` in one line — the simplest possible agent |
 | 02 | [02_vars_and_anchors](./02_vars_and_anchors/) | Variables & YAML anchors — DRY configuration patterns |
 | 03 | [03_tools](./03_tools/) | `tools:` list — auto-loading Python functions as agent tools |
-| 04 | [04_session](./04_session/) | `session_manager:` — persistent memory across turns |
 | 05 | [05_hooks](./05_hooks/) | `hooks:` — `MaxToolCallsGuard`, `ToolNameSanitizer`, and custom hooks |
 | 06 | [06_mcp](./06_mcp/) | MCP — all three connection modes: local server (`mcp_servers:`), external URL (`url:`), stdio (`command:`) |
 | 07 | [07_delegate](./07_delegate/) | `mode: delegate` — coordinator routes to specialist agents |

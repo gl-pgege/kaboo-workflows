@@ -41,7 +41,6 @@ Here is the full list of top-level keys you can put in a config file:
 | `orchestrations` | dict | No | Named multi-agent orchestration definitions. |
 | `mcp_servers` | dict | No | Named MCP server definitions (managed lifecycle). |
 | `mcp_clients` | dict | No | Named MCP client connections. |
-| `session_manager` | dict | No | Global session manager (inherited by all agents). |
 | `entry` | string | **Yes** | Name of the agent or orchestration to use as the entry point. |
 | `history` | bool | No | Default for per-agent conversation history when an agent omits `history:`. Default: `false`. See [Chapter 7](Chapter_07.md). |
 | `attachments` | dict | No | How agents receive files and references. Default: reference mode with the fetch tool on. See [Chapter 19](Chapter_19.md). |

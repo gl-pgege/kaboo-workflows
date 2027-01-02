@@ -13,7 +13,7 @@ kaboo-workflows calls it like::
         description=...,
         tools=...,
         hooks=...,
-        session_manager=...,
+        conversation_manager=...,
         **agent_kwargs,
     )
 

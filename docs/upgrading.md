@@ -10,6 +10,57 @@ for an approval. Features that span the stack light up once every piece is
 upgraded — see
 [Upgrading the stack](https://gl-pgege.github.io/kaboo-docs/start-here/#upgrading-the-stack).
 
+## 0.39
+
+0.39 removes session managers. **Breaking** for configs that set
+`session_manager:` and for code that passes `session_id=` to `load_session`.
+
+### `session_manager:` is gone
+
+**Who:** configs with `session_manager:` at the top level, on an agent, or on a
+delegate, swarm or graph orchestration.
+
+An agent's memory is now kept by the host (kaboo-runtime) and handed to each
+run in `state.kaboo_memory`; the run sends every change back as `kaboo.memory`
+events (see [Chapter 7](configuration/Chapter_07.md)). A session manager was a
+second store of the same history that conflicted with it, so the key is
+removed at every level, and a config that still sets it, even to `~`, fails
+validation:
+
+```
+session_manager was removed in 0.39: an agent's memory is kept by the host
+(kaboo-runtime) and handed to each run; remove this key.
+```
+
+Delete the key:
+
+```diff
+-session_manager:
+-  provider: file
+-  params:
+-    storage_dir: ./.sessions
+ agents:
+   assistant:
+-    session_manager: ~
+```
+
+With it go `SessionManagerDef`, `resolve_session_manager`, the swarm and graph
+"cannot have a session manager" check, and the `session_manager` entries of the
+session manifest (`AgentDescriptor`, `OrchestrationDescriptor` and the
+`*ProviderDescriptor` types). A custom agent factory (`type:`) is no longer
+passed `session_manager=`.
+
+### `load_session` takes no `session_id`
+
+**Who:** code calling `load_session(config, infra, session_id=...)`.
+
+The id only named a session manager's store, so the argument is removed:
+
+```diff
+-resolved = load_session(app_config, infra, session_id=thread_id)
++resolved = load_session(app_config, infra)
+```
+
 ## 0.38
 
 0.38 makes `attachments:` the only way files reach a model. **Breaking** for

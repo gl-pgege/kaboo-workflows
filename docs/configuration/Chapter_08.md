@@ -1,10 +1,10 @@
 # Chapter 8: Conversation Managers — Controlling Context Windows
 
-[← Back to Table of Contents](README.md) | [← Previous: Session Persistence](Chapter_07.md)
+[← Back to Table of Contents](README.md) | [← Previous: Memory](Chapter_07.md)
 
 ---
 
-Conversation managers control how the conversation history is managed — truncation, summarization, or no management at all. This is different from session persistence (which stores history) — conversation managers decide **what's in the context window** when the LLM is called.
+Conversation managers control how the conversation history is managed — truncation, summarization, or no management at all. This is different from memory (the history the host keeps, [Chapter 7](Chapter_07.md)) — conversation managers decide **what's in the context window** when the LLM is called.
 
 ```yaml
 agents:
@@ -141,7 +141,7 @@ and its error, which is what lets it correct the name.
 > - Conversation managers are per-agent. Different agents in the same config can use different strategies.
 > - For orchestration coordinators that do a lot of delegating, `SlidingWindowConversationManager` with a generous `window_size` prevents context overflow from long delegate tool results.
 > - Behind the AG-UI adapter, the entry agent's messages are rebuilt from the chat on every run, so its conversation manager is also applied as each run starts, not only after it: a window holds from the run's first model call.
-> - Unlike session managers, there's no "global" conversation manager — set it on each agent that needs one.
+> - There's no "global" conversation manager — set it on each agent that needs one.
 
 ---
 

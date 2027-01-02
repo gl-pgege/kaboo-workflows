@@ -1,10 +1,9 @@
 """Build session manifests from resolved runtime objects.
 
 A :class:`~kaboo_workflows.types.SessionManifest` describes the wired session
-topology, model/provider info, and storage locations.  It is constructed from
-runtime ``strands.Agent``, ``Swarm``, ``Graph``, and ``SessionManager``
-instances at invocation time and serialised into the SESSION_START event
-payload.
+topology and model/provider info.  It is constructed from runtime
+``strands.Agent``, ``Swarm`` and ``Graph`` instances at invocation time and
+serialised into the SESSION_START event payload.
 
 Both public functions in this module are pure: no I/O, no network calls, no
 mutation of inputs.
@@ -19,100 +18,22 @@ from typing import TYPE_CHECKING
 from strands import Agent
 from strands.multiagent import Swarm
 from strands.multiagent.graph import Graph
-from strands.session import FileSessionManager, S3SessionManager
 
 from .types import (
-    AgentCoreProviderDescriptor,
     AgentDescriptor,
-    CustomProviderDescriptor,
     EdgeRef,
     EntryDescriptor,
-    FileProviderDescriptor,
     ModelDescriptor,
     NodeRef,
     OrchestrationDescriptor,
-    S3ProviderDescriptor,
-    SessionManagerDescriptor,
     SessionManifest,
 )
 
 if TYPE_CHECKING:
-    from strands.session import SessionManager
-
     from .types import Node
 
 
 logger = logging.getLogger(__name__)
-
-
-# ── Session manager descriptors ──────────────────────────────────────────────
-
-
-def build_session_manager_descriptor(manager: SessionManager) -> SessionManagerDescriptor:
-    """Build a :class:`SessionManagerDescriptor` from a SessionManager instance.
-
-    Selection order:
-
-    1. :class:`strands.session.FileSessionManager` → ``FileProviderDescriptor``
-    2. :class:`strands.session.S3SessionManager` → ``S3ProviderDescriptor``
-    3. Duck-typed AgentCore (``manager.config`` carries ``memory_id``,
-       ``actor_id``, ``session_id``) → ``AgentCoreProviderDescriptor``
-    4. Fallback → ``CustomProviderDescriptor``
-
-    The function is pure: no I/O, no mutation.  It reads only public attributes
-    on the manager and the class's ``__module__``/``__qualname__`` for the
-    custom fallback.
-
-    Args:
-        manager: A strands ``SessionManager`` instance.
-
-    Returns:
-        A :class:`SessionManagerDescriptor` (one of the four concrete subtypes).
-
-    Raises:
-        AttributeError: If a required attribute is missing on a ``File`` or
-            ``S3`` manager (indicates a broken strands install).
-    """
-    if isinstance(manager, FileSessionManager):
-        return FileProviderDescriptor(
-            provider="file",
-            session_id=manager.session_id,
-            storage_dir=manager.storage_dir,
-        )
-
-    if isinstance(manager, S3SessionManager):
-        return S3ProviderDescriptor(
-            provider="s3",
-            session_id=manager.session_id,
-            bucket=manager.bucket,
-            prefix=manager.prefix,
-        )
-
-    config = getattr(manager, "config", None)
-    if config is not None and all(
-        hasattr(config, attr) for attr in ("memory_id", "actor_id", "session_id")
-    ):
-        return AgentCoreProviderDescriptor(
-            provider="agentcore",
-            session_id=str(config.session_id),
-            memory_id=str(config.memory_id),
-            actor_id=str(config.actor_id),
-        )
-
-    return CustomProviderDescriptor(
-        provider="custom",
-        session_id=getattr(manager, "session_id", None),
-        class_name=f"{type(manager).__module__}.{type(manager).__qualname__}",
-    )
-
-
-def _descriptor_or_none(
-    manager: SessionManager | None,
-) -> SessionManagerDescriptor | None:
-    """Return the descriptor for *manager*, or ``None`` if no manager is set."""
-    if manager is None:
-        return None
-    return build_session_manager_descriptor(manager)
 
 
 # ── Agent descriptor ─────────────────────────────────────────────────────────
@@ -137,7 +58,6 @@ def _agent_descriptor(name: str, agent: Agent) -> AgentDescriptor:
         name=name,
         description=agent.description,
         model=_model_descriptor(agent),
-        session_manager=_descriptor_or_none(agent._session_manager),
     )
 
 
@@ -198,18 +118,13 @@ def _orchestration_descriptor(name: str, orch: Node) -> OrchestrationDescriptor:
     * any other type → ``kind="unknown"``, empty topology
     """
     if isinstance(orch, Agent):
-        return OrchestrationDescriptor(
-            name=name,
-            kind="delegate",
-            session_manager=_descriptor_or_none(orch._session_manager),
-        )
+        return OrchestrationDescriptor(name=name, kind="delegate")
 
     if isinstance(orch, Swarm):
         nodes, edges, entry_id = _swarm_topology(orch)
         return OrchestrationDescriptor(
             name=name,
             kind="swarm",
-            session_manager=_descriptor_or_none(getattr(orch, "session_manager", None)),
             nodes=nodes,
             edges=edges,
             entry_node_id=entry_id,
@@ -220,17 +135,12 @@ def _orchestration_descriptor(name: str, orch: Node) -> OrchestrationDescriptor:
         return OrchestrationDescriptor(
             name=name,
             kind="graph",
-            session_manager=_descriptor_or_none(getattr(orch, "session_manager", None)),
             nodes=nodes,
             edges=edges,
             entry_node_id=entry_id,
         )
 
-    return OrchestrationDescriptor(
-        name=name,
-        kind="unknown",
-        session_manager=_descriptor_or_none(getattr(orch, "session_manager", None)),
-    )
+    return OrchestrationDescriptor(name=name, kind="unknown")
 
 
 # ── Entry resolution ─────────────────────────────────────────────────────────

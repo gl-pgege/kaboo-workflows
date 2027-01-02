@@ -441,10 +441,6 @@ class ResolvedInfra:
     This is the pure result of :func:`resolve_infra`.  Lifecycle is cold,
     agents are not yet created.
 
-    Session managers are NOT stored here — they are built per agent and per
-    orchestration at session time, from ``config.session_manager`` (the global
-    def) plus ``effective_session_id`` computed by ``load_session``.
-
     Use :func:`~kaboo_workflows.config.loaders.load` for a fully
     activated system, or manually::
 
@@ -470,9 +466,6 @@ def resolve_infra(config: AppConfig) -> ResolvedInfra:
     2. MCP servers (no dependencies)
     3. MCP clients (depend on servers)
     4. MCP lifecycle (assembles servers + clients, **not** started)
-    5. Session manager validation only — ``agentcore`` provider rejected
-       globally; no instance is constructed (instances are built per-leaf
-       at session time).
 
     Agents and orchestration are resolved in :func:`load` after
     ``mcp_lifecycle.start()`` because ``Agent.__init__`` auto-starts
@@ -510,19 +503,6 @@ def resolve_infra(config: AppConfig) -> ResolvedInfra:
         lifecycle.add_server(name, server)
     for name, client in clients.items():
         lifecycle.add_client(name, client)
-
-    # Session manager — validation only
-    # Instances are built per leaf in load_session / agents / orchestrations.
-    # Provider 'agentcore' cannot be set globally -
-    # it requires a unique 'actor_id' per agent. Fail fast at boot.
-    if (
-        config.session_manager is not None
-        and config.session_manager.provider.lower() == "agentcore"
-    ):
-        raise ValueError(
-            "The 'agentcore' session manager cannot be set globally.\n"
-            "Configure it per-agent — 'actor_id' must be unique per agent."
-        )
 
     return ResolvedInfra(
         models=models,

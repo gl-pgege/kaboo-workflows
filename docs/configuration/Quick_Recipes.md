@@ -25,12 +25,6 @@ models:
     provider: bedrock
     model_id: ${MODEL}
 
-session_manager:
-  provider: file
-  params:
-    storage_dir: ./.sessions
-    session_id: ${SESSION_ID:-default}
-
 agents:
   researcher:
     model: default
@@ -40,13 +34,11 @@ agents:
     system_prompt: |
       You are a ${TONE} assistant.
       You specialize in research.
-    session_manager: ~              # Opt out (used in swarm)
 
   reviewer:
     model: default
     hooks: *safety_hooks
     system_prompt: "You review content."
-    session_manager: ~              # Opt out (used in swarm)
 
   qa_bot:
     model: default

@@ -19,7 +19,7 @@
 - [Chapter 4: YAML Anchors — DRY Config Blocks](https://github.com/gl-pgege/kaboo-workflows/blob/main/docs/configuration/Chapter_04.md)
 - [Chapter 5: Tools — Giving Agents Superpowers](https://github.com/gl-pgege/kaboo-workflows/blob/main/docs/configuration/Chapter_05.md)
 - [Chapter 6: Hooks — Middleware for Agents](https://github.com/gl-pgege/kaboo-workflows/blob/main/docs/configuration/Chapter_06.md)
-- [Chapter 7: Session Persistence — Memory That Survives Restarts](https://github.com/gl-pgege/kaboo-workflows/blob/main/docs/configuration/Chapter_07.md)
+- [Chapter 7: Memory — Kept by the Host](https://github.com/gl-pgege/kaboo-workflows/blob/main/docs/configuration/Chapter_07.md)
 - [Chapter 8: Conversation Managers — Controlling Context Windows](https://github.com/gl-pgege/kaboo-workflows/blob/main/docs/configuration/Chapter_08.md)
 - [Chapter 9: MCP — External Tool Servers](https://github.com/gl-pgege/kaboo-workflows/blob/main/docs/configuration/Chapter_09.md)
 - [Chapter 10: Orchestrations — Multi-Agent Systems](https://github.com/gl-pgege/kaboo-workflows/blob/main/docs/configuration/Chapter_10.md)

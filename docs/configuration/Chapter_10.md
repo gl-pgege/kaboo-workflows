@@ -56,7 +56,6 @@ A sub-agent handles one call at a time, so when the coordinator calls the same o
 | `connections` | list | Yes | Sub-agents to wire as tools |
 | `connections[].agent` | string | Yes | Name of the target agent or orchestration |
 | `connections[].description` | string | Yes | Tool description the LLM sees |
-| `session_manager` | dict | No | Override session manager for the forked agent |
 | `hooks` | list | No | Additional hooks for the forked agent |
 | `agent_kwargs` | dict | No | Override agent kwargs (merged with entry agent's kwargs) |
 
@@ -105,10 +104,9 @@ entry: review_team
 | `max_iterations` | int | No | 20 | Maximum iterations |
 | `execution_timeout` | float | No | 900.0 | Total execution timeout (seconds) |
 | `node_timeout` | float | No | 300.0 | Per-agent timeout (seconds) |
-| `session_manager` | dict | No | | Swarm-level session manager |
 | `hooks` | list | No | | Swarm-level hooks |
 
-**Limitation**: All swarm nodes must be plain agents — no nested orchestrations. Node agents cannot have session managers, which applies to graph nodes too (see [Chapter 7](Chapter_07.md#swarm-and-graph-agents-and-sessions)).
+**Limitation**: All swarm nodes must be plain agents — no nested orchestrations.
 
 ## Mode: Graph
 
@@ -158,7 +156,6 @@ entry: pipeline
 | `execution_timeout` | float | No | | Total pipeline timeout (seconds) |
 | `node_timeout` | float | No | | Per-node timeout (seconds) |
 | `reset_on_revisit` | bool | No | false | Reset agent state when a node is revisited |
-| `session_manager` | dict | No | | Graph-level session manager |
 | `hooks` | list | No | | Graph-level hooks |
 
 > **Tips & Tricks**

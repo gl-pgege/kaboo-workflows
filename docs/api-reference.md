@@ -59,7 +59,7 @@ Inbound identity is separate and lives at top level: `Principal`,
 Loaders, interpolation, infra resolution, and the full YAML schema models
 (`AgentDef`, `ModelDef`, `OrchestrationDef`, `DelegateOrchestrationDef`,
 `SwarmOrchestrationDef`, `GraphOrchestrationDef`, `MCPServerDef`, `MCPClientDef`,
-`HookDef`, `SessionManagerDef`, …).
+`HookDef`, …).
 
 ## Hooks — [`kaboo_workflows.hooks`](api/hooks.md)
 

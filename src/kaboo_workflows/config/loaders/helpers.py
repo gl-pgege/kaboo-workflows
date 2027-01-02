@@ -238,7 +238,6 @@ def rewrite_relative_paths(raw: dict, config_dir: Path) -> None:
     - ``agents.<name>.output_schema`` — structured output model path
     - ``mcp_servers.<name>.type`` — MCP server factory path
     - ``models.<name>.provider`` — custom model class path
-    - ``session_manager.type`` — custom session manager path
 
     Args:
         raw: Parsed raw config dict (mutated in place).
@@ -291,11 +290,6 @@ def rewrite_relative_paths(raw: dict, config_dir: Path) -> None:
         for model_def in models.values():
             if isinstance(model_def, dict) and isinstance(model_def.get("provider"), str):
                 model_def["provider"] = make_absolute(model_def["provider"], config_dir)
-
-    # ── session_manager (root-level or per-agent — agent already handled) ─
-    sm = raw.get("session_manager")
-    if isinstance(sm, dict) and isinstance(sm.get("type"), str):
-        sm["type"] = make_absolute(sm["type"], config_dir)
 
     # ── orchestrations (hooks + edge conditions on swarm/graph) ─────────
     orchestrations = raw.get("orchestrations")
@@ -458,7 +452,7 @@ def merge_session_overlay(
     - :data:`OVERLAY_REPLACE_KEYS` — replaced when the overlay mentions them.
     - :data:`OVERLAY_UNION_KEYS` — unioned, overlay winning a name clash.
     - everything else (``entry``, ``runtime``, ``attachments``, ``log_level``,
-      ``session_manager``, …) — last-wins from the overlay.
+      …) — last-wins from the overlay.
 
     ``mcp_servers`` is rejected rather than merged: starting a server is the one
     thing a per-run config cannot own, since nothing outlives the run to stop it.

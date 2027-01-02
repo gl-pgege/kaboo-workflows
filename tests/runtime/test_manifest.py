@@ -48,17 +48,6 @@ def test_entry_not_among_nodes_raises():
         build_manifest({}, {}, orphan)
 
 
-def test_agent_session_manager_descriptor_reports_file_provider(tmp_path):
-    from strands.session import FileSessionManager
-
-    sm = FileSessionManager(session_id="s1", storage_dir=str(tmp_path))
-    agent = Agent(model=FakeModel(), session_manager=sm)
-    manifest = build_manifest({"a": agent}, {}, agent)
-    descriptor = manifest.agents[0].session_manager
-    assert descriptor is not None
-    assert descriptor.provider == "file"
-
-
 def test_delegate_orchestration_agent_is_listed_in_manifest_agents():
     from tests.factories import delegate_orchestration
 

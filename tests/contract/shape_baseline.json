@@ -2,8 +2,7 @@
   "agent_descriptor": [
     "description",
     "model",
-    "name",
-    "session_manager"
+    "name"
   ],
   "edge_ref": [
     "from_id",
@@ -46,8 +45,7 @@
     "entry_node_id",
     "kind",
     "name",
-    "nodes",
-    "session_manager"
+    "nodes"
   ],
   "session_manifest": [
     "agents",

@@ -395,7 +395,7 @@ Inbound identity is separate and lives at top level: `Principal`,
 Loaders, interpolation, infra resolution, and the full YAML schema models
 (`AgentDef`, `ModelDef`, `OrchestrationDef`, `DelegateOrchestrationDef`,
 `SwarmOrchestrationDef`, `GraphOrchestrationDef`, `MCPServerDef`, `MCPClientDef`,
-`HookDef`, `SessionManagerDef`, …).
+`HookDef`, …).
 
 ## Hooks — [`kaboo_workflows.hooks`](api/hooks.md)
 
@@ -706,7 +706,6 @@ chapter in the [Configuration reference](configuration/README.md)):
 | `mcp_clients` | Connections to MCP servers, which agents attach by name. |
 | `orchestrations` | How agents compose into a multi-agent system. |
 | `attachments` | How references (files + custom entities cited via `@`) reach agents. |
-| `session_manager` | Where conversation state persists between runs. |
 | `entry` | The root agent or orchestration a run starts from. **The only required key.** |
 
 Tools and hooks are not top-level sections — they are declared per agent, as
@@ -889,7 +888,6 @@ Here is the full list of top-level keys you can put in a config file:
 | `orchestrations` | dict | No | Named multi-agent orchestration definitions. |
 | `mcp_servers` | dict | No | Named MCP server definitions (managed lifecycle). |
 | `mcp_clients` | dict | No | Named MCP client connections. |
-| `session_manager` | dict | No | Global session manager (inherited by all agents). |
 | `entry` | string | **Yes** | Name of the agent or orchestration to use as the entry point. |
 | `history` | bool | No | Default for per-agent conversation history when an agent omits `history:`. Default: `false`. See [Chapter 7](Chapter_07.md). |
 | `attachments` | dict | No | How agents receive files and references. Default: reference mode with the fetch tool on. See [Chapter 19](Chapter_19.md). |
@@ -1747,158 +1745,25 @@ orchestrations:
 
 ---
 
-[Next: Chapter 7 — Session Persistence →](Chapter_07.md)
+[Next: Chapter 7 — Memory →](Chapter_07.md)
 
 # docs/configuration/Chapter_07.md
 
-# Chapter 7: Session Persistence — Memory That Survives Restarts
+# Chapter 7: Memory — Kept by the Host
 
 [← Back to Table of Contents](README.md) | [← Previous: Hooks](Chapter_06.md)
 
 ---
 
-By default, agents are stateless — each `load()` call starts fresh. The `session_manager` section enables persistent conversation history.
+kaboo-workflows keeps no store of its own for what agents remember. The host that serves the workflow, [kaboo-runtime](https://github.com/gl-pgege/kaboo-runtime), owns every agent's memory and hands it to each run in `state.kaboo_memory`. The run sends every change back as it happens, as `kaboo.memory` events, so a stop, a crash or a lost connection never loses what happened before it. There is nothing to configure in YAML for this.
+
+Outside a host, with `load()` or `load_session()`, agents start fresh each time they are built and keep their messages only for as long as the Python objects live.
 
 Pending human-in-the-loop interrupts are a separate concern and are handled for you — see [Pending interrupts survive a restart without a store](#pending-interrupts-survive-a-restart-without-a-store) at the end of this chapter.
 
-## Global Session Manager
-
-Define a session manager at the root level and **every agent** inherits it:
-
-```yaml
-session_manager:
-  provider: file
-  params:
-    storage_dir: ./.sessions
-    session_id: my-session-001
-
-agents:
-  assistant:
-    model: default
-    system_prompt: "You remember everything."
-
-entry: assistant
-```
-
-## Built-in Providers
-
-| Provider | Backend | Required Package |
-|----------|---------|------------------|
-| `file` | Local filesystem | *(included)* |
-| `s3` | Amazon S3 bucket | *(included, needs AWS creds)* |
-| `agentcore` | Bedrock AgentCore Memory | `pip install kaboo-workflows[agentcore-memory]` |
-
-### File Provider
-
-```yaml
-session_manager:
-  provider: file
-  params:
-    storage_dir: ./.sessions
-    session_id: my-session
-```
-
-Sessions are stored as files in `storage_dir`. Delete the directory to start fresh.
-
-### S3 Provider
-
-```yaml
-session_manager:
-  provider: s3
-  params:
-    bucket_name: my-agent-sessions
-    session_id: prod-session-001
-```
-
-Requires AWS credentials in the environment.
-
-### AgentCore Provider
-
-The `agentcore` provider requires a unique `actor_id` per agent and **cannot** be set globally — set it per-agent instead:
-
-```yaml
-agents:
-  assistant:
-    model: default
-    system_prompt: "You are helpful."
-    session_manager:
-      provider: agentcore
-      params:
-        actor_id: assistant
-        memory_id: my-memory-store
-```
-
-## Per-Agent Session Manager
-
-Any agent can override the global session manager with its own:
-
-```yaml
-session_manager:
-  provider: file
-  params:
-    storage_dir: ./.sessions
-
-agents:
-  persistent_agent:
-    model: default
-    system_prompt: "I remember."
-    # Inherits the global file session manager
-
-  stateless_agent:
-    model: default
-    system_prompt: "I forget."
-    session_manager: ~             # <-- Explicit opt-out with YAML null (~)
-```
-
-Setting `session_manager: ~` (YAML null) on an agent **explicitly opts it out** of the global default. This is important — without this, it would inherit the global one.
-
-## Session ID Resolution
-
-When no `session_id` is provided, kaboo-workflows generates a random UUID — meaning each run gets a fresh session. The resolution order is:
-
-1. **Runtime override** — via `load_session(..., session_id="abc")`
-2. **`params.session_id`** — from YAML config
-3. **Random UUID** — fresh session per run
-
-## Custom Session Manager
-
-For anything beyond the built-in providers, point `type` to your own class:
-
-```yaml
-session_manager:
-  type: my_package.sessions:RedisSessionManager
-  params:
-    host: localhost
-    port: 6379
-```
-
-The class must be a subclass of `strands.session.SessionManager`. When `type` is set, `provider` is ignored.
-
-## Swarm and Graph Agents, and Sessions
-
-**Important limitation**: an agent that is a node in a **Swarm or a Graph** orchestration **cannot** have a session manager. This is a strands-agents limitation, and it applies to both shapes — a delegate orchestration is unaffected. The check runs at load time, so a global session manager plus a swarm or graph agent fails before the first run rather than during it:
-
-```
-ConfigurationError: Agent 'drafter' is in a swarm or graph orchestration and cannot
-have a session manager (source: global 'session_manager:' in config).
-Strands does not yet support session persistence for Swarm or Graph node agents.
-Fix: Add 'session_manager: ~' to agent 'drafter' to opt out of the global default.
-```
-
-The fix: add `session_manager: ~` to each swarm or graph node agent to opt out.
-
-> **Tips & Tricks**
->
-> - For development, `file` provider with a fixed `session_id` is great — restart your script and the agent remembers your conversation.
-> - For server/API deployments, use `load_session()` with a per-request `session_id`. kaboo-workflows
->   computes a single `effective_session_id` from your value and threads it to every agent and
->   orchestration, so all agents in one request share the same session folder. See
->   [the multi-tenant pattern](#the-multi-tenant-server-pattern) below.
-> - Delete the `.sessions/` directory to "factory reset" your agent's memory.
-
 ## The Multi-Tenant Server Pattern
 
-For web servers where each HTTP request needs its own session:
+For web servers where each HTTP request needs its own agents:
 
 ```{.python notest}
 from kaboo_workflows import load_config, resolve_infra, load_session
@@ -1909,16 +1774,16 @@ infra = resolve_infra(app_config)
 infra.mcp_lifecycle.start()
 
 # Per request
-def handle_request(user_session_id: str, message: str):
-    resolved = load_session(app_config, infra, session_id=user_session_id)
+def handle_request(message: str):
+    resolved = load_session(app_config, infra)
     return resolved.entry(message)
 ```
 
-MCP servers are shared across sessions (started once), but agents and their conversation state are created fresh per session.
+MCP servers are shared across sessions (started once), but agents are created fresh per session.
 
 ## Pending Interrupts Survive a Restart Without a Store
 
-A session manager persists the *conversation*. A pause is different: when an agent waits on a question or a gated tool, what has to survive is the open gate, and it lives in the agent object's own interrupt state. That object is per-process, so before this existed a restart between the question and the answer stranded the approval — the user clicked approve and got "No agent session found for resume".
+Memory holds the *conversation*. A pause is different: when an agent waits on a question or a gated tool, what has to survive is the open gate, and it lives in the agent object's own interrupt state. That object is per-process, so before this existed a restart between the question and the answer stranded the approval — the user clicked approve and got "No agent session found for resume".
 
 There is nothing to configure. Serving through `create_agui_app`, the paused checkpoint travels on the AG-UI **state channel** under `kaboo_sessions.paused`, beside the agents' transcripts:
 
@@ -1940,7 +1805,7 @@ The gate arrives from the client, so trusting it means trusting the client. That
 Two details worth knowing:
 
 - A warm agent's own state wins over the incoming copy, so a stale snapshot cannot resurrect a gate that was already answered.
-- Swarm and Graph entries are not covered: strands does not yet support session persistence for orchestration node agents, so a multi-agent entry still relies on the process staying up. A plain-agent entry — including one with delegates — is fully covered.
+- Swarm and Graph entries are not covered: strands does not yet support persistence for orchestration node agents, so a multi-agent entry still relies on the process staying up. A plain-agent entry — including one with delegates — is fully covered.
 
 ---
 
@@ -1950,11 +1815,11 @@ Two details worth knowing:
 
 # Chapter 8: Conversation Managers — Controlling Context Windows
 
-[← Back to Table of Contents](README.md) | [← Previous: Session Persistence](Chapter_07.md)
+[← Back to Table of Contents](README.md) | [← Previous: Memory](Chapter_07.md)
 
 ---
 
-Conversation managers control how the conversation history is managed — truncation, summarization, or no management at all. This is different from session persistence (which stores history) — conversation managers decide **what's in the context window** when the LLM is called.
+Conversation managers control how the conversation history is managed — truncation, summarization, or no management at all. This is different from memory (the history the host keeps, [Chapter 7](Chapter_07.md)) — conversation managers decide **what's in the context window** when the LLM is called.
 
 ```yaml
 agents:
@@ -2091,7 +1956,7 @@ and its error, which is what lets it correct the name.
 > - Conversation managers are per-agent. Different agents in the same config can use different strategies.
 > - For orchestration coordinators that do a lot of delegating, `SlidingWindowConversationManager` with a generous `window_size` prevents context overflow from long delegate tool results.
 > - Behind the AG-UI adapter, the entry agent's messages are rebuilt from the chat on every run, so its conversation manager is also applied as each run starts, not only after it: a window holds from the run's first model call.
-> - Unlike session managers, there's no "global" conversation manager — set it on each agent that needs one.
+> - There's no "global" conversation manager — set it on each agent that needs one.
 
 ---
 
@@ -2531,7 +2396,6 @@ A sub-agent handles one call at a time, so when the coordinator calls the same o
 | `connections` | list | Yes | Sub-agents to wire as tools |
 | `connections[].agent` | string | Yes | Name of the target agent or orchestration |
 | `connections[].description` | string | Yes | Tool description the LLM sees |
-| `session_manager` | dict | No | Override session manager for the forked agent |
 | `hooks` | list | No | Additional hooks for the forked agent |
 | `agent_kwargs` | dict | No | Override agent kwargs (merged with entry agent's kwargs) |
 
@@ -2580,10 +2444,9 @@ entry: review_team
 | `max_iterations` | int | No | 20 | Maximum iterations |
 | `execution_timeout` | float | No | 900.0 | Total execution timeout (seconds) |
 | `node_timeout` | float | No | 300.0 | Per-agent timeout (seconds) |
-| `session_manager` | dict | No | | Swarm-level session manager |
 | `hooks` | list | No | | Swarm-level hooks |
 
-**Limitation**: All swarm nodes must be plain agents — no nested orchestrations. Node agents cannot have session managers, which applies to graph nodes too (see [Chapter 7](Chapter_07.md#swarm-and-graph-agents-and-sessions)).
+**Limitation**: All swarm nodes must be plain agents — no nested orchestrations.
 
 ## Mode: Graph
 
@@ -2633,7 +2496,6 @@ entry: pipeline
 | `execution_timeout` | float | No | | Total pipeline timeout (seconds) |
 | `node_timeout` | float | No | | Per-node timeout (seconds) |
 | `reset_on_revisit` | bool | No | false | Reset agent state when a node is revisited |
-| `session_manager` | dict | No | | Graph-level session manager |
 | `hooks` | list | No | | Graph-level hooks |
 
 > **Tips & Tricks**
@@ -2868,7 +2730,7 @@ resolved = load(["base.yaml", "agents.yaml", "mcp.yaml"])
 **Singleton fields** use last-wins semantics:
 
 Everything that is not one of those five collections is a singleton, so the rule
-is simpler than a list: `entry`, `session_manager`, `history`, `attachments`,
+is simpler than a list: `entry`, `history`, `attachments`,
 `runtime`, `telemetry`, `log_level` and `version` all take the last file's
 value.
 
@@ -2919,7 +2781,7 @@ entry: assistant
 
 **Infrastructure + Application**:
 ```
-base.yaml     — vars, models, mcp_servers, mcp_clients, session_manager
+base.yaml     — vars, models, mcp_servers, mcp_clients
 agents.yaml   — agents, orchestrations, entry
 ```
 
@@ -2952,7 +2814,7 @@ A server whose runs bring their own workflow needs the opposite — **substituti
 |---------|------------------|-----------------|
 | `agents`, `orchestrations` | merged; duplicate name is an error | **replaced** wholesale by the overlay |
 | `models`, `mcp_clients` | merged; duplicate name is an error | **unioned**, and the overlay wins a name clash |
-| `entry`, `runtime`, `attachments`, `telemetry`, `history`, `log_level`, `session_manager` | last-wins | last-wins from the overlay |
+| `entry`, `runtime`, `attachments`, `telemetry`, `history`, `log_level` | last-wins | last-wins from the overlay |
 | `mcp_servers` | merged | **rejected** in an overlay |
 
 Only `agents` and `orchestrations` are genuinely replaced. `entry` is last-wins
@@ -3024,7 +2886,7 @@ agents:
 kaboo-workflows calls your factory with all standard agent parameters plus `agent_kwargs`. Precisely, and always, these:
 
 `name`, `agent_id` (both the YAML key), `model`, `system_prompt`, `description`,
-`tools`, `hooks`, `conversation_manager`, `session_manager` — then everything in
+`tools`, `hooks`, `conversation_manager` — then everything in
 `agent_kwargs` spread on top.
 
 So a factory needs `**kwargs` to absorb the ones it does not care about, and
@@ -3149,7 +3011,7 @@ These two events bracket every invocation. They are produced by the queue layer,
 
 | Event Type | Description | `data` payload |
 |------------|-------------|----------------|
-| `SESSION_START` | First event on the queue — emitted before any agent activity | `{"session_id": "<id or null>", "manifest": {SessionManifest}}` — agents, orchestrations, entry point, model info, session manager locations |
+| `SESSION_START` | First event on the queue — emitted before any agent activity | `{"session_id": "<id or null>", "manifest": {SessionManifest}}` — agents, orchestrations, entry point, model info |
 | `SESSION_END` | Last typed event before the stream closes | `{"session_id": "<id or null>"}` |
 
 The `SESSION_START` payload wraps the full wired topology snapshot together with the effective session id. Use the `manifest` key to restore conversation history, render an architecture diagram, or audit which models are in use — before any agent has run.
@@ -3384,9 +3246,7 @@ Cross-references are checked, raising `UnresolvedReferenceError` — which, unli
 
 ## Step 8: Resolve Infrastructure
 
-Models, MCP servers, MCP clients, and session managers are created as Python objects. Nothing is started yet.
-
-`resolve_infra()` also enforces one rule that is easier to catch here than later: a **global** `session_manager` with `provider: agentcore` is rejected, because that provider needs an `actor_id` unique to each agent.
+Models, MCP servers and MCP clients are created as Python objects. Nothing is started yet.
 
 ## Step 9: Start MCP Lifecycle
 
@@ -3394,9 +3254,7 @@ MCP servers are started in background threads. The pipeline waits for all server
 
 ## Step 10: Create Agents
 
-Each agent definition is resolved: model looked up, tools loaded, hooks instantiated, MCP clients attached, session manager wired. Each agent is a fresh `strands.Agent` instance.
-
-Agents that are nodes of a **swarm or graph** are checked here and rejected if they carry a session manager, global or per-agent, because strands cannot persist those (see [Chapter 7](Chapter_07.md#swarm-and-graph-agents-and-sessions)).
+Each agent definition is resolved: model looked up, tools loaded, hooks instantiated, MCP clients attached. Each agent is a fresh `strands.Agent` instance.
 
 ## Step 11: Wire Orchestrations
 
@@ -3459,10 +3317,6 @@ This step is useful when you want to parse and validate once at process startup,
 - resolved MCP client objects
 - a cold `mcp_lifecycle`
 
-> **Note:** `resolve_infra()` does **not** build session manager instances. Session managers are
-> created per agent and per orchestration at session time (inside `load_session()`), once a real
-> session ID is known. This avoids creating orphan filesystem folders before a session actually starts.
-
 Important nuance: **resolved** does not mean **started**.
 
 After `resolve_infra()`:
@@ -3484,7 +3338,7 @@ infra.mcp_lifecycle.start()
 
 ### What `load_session()` does
 
-`load_session(app_config, infra, session_id=...)` is the final step. It uses the already-started shared infrastructure to create a **fresh** `ResolvedConfig` for one session:
+`load_session(app_config, infra)` is the final step. It uses the already-started shared infrastructure to create a **fresh** `ResolvedConfig` for one session:
 
 - fresh agents
 - fresh orchestrations
@@ -3518,28 +3372,11 @@ infra = resolve_infra(app_config)
 infra.mcp_lifecycle.start()
 
 # Per request / websocket / tenant session
-resolved = load_session(app_config, infra, session_id="tenant-123")
+resolved = load_session(app_config, infra)
 result = resolved.entry("Hello!")
 ```
 
 This avoids paying the startup cost repeatedly while still keeping per-session agent state isolated.
-
-### Session manager nuance
-
-Session manager instances are **not** built during `resolve_infra()`. Instead, `load_session()`
-computes a single `effective_session_id` and threads it down to every agent and orchestration leaf:
-
-1. If you pass `session_id="my-id"` to `load_session()`, that value is used as-is.
-2. If you do **not** pass a `session_id` but the config declares a global `session_manager:`,
-   kaboo-workflows looks for a `session_id` in `session_manager.params`. If found, that value is
-   used; otherwise a fresh `uuid.uuid4()` is generated once and shared by all agents in that
-   call — matching the "one folder per CLI run" behaviour.
-3. If neither a `session_id` is provided nor a global `session_manager:` is configured, no session
-   manager instances are created at all. Each individual agent or orchestration with a per-agent
-   `session_manager:` will generate its own ID as usual.
-
-This design guarantees exactly one folder is created per `load_session()` call, never an orphan
-folder from `resolve_infra()`.
 
 ### When the config itself is per-request
 
@@ -3573,7 +3410,6 @@ clients.start(pin_clients=False)               # the run owns these sessions
 resolved = load_session(
     config,
     replace(infra, clients=clients.clients, mcp_lifecycle=clients),
-    session_id=thread_id,
 )
 ```
 
@@ -3626,7 +3462,6 @@ agents: {}            # Named agent definitions (required: at least one)
 orchestrations: {}    # Named orchestration definitions
 mcp_servers: {}       # Named MCP server definitions
 mcp_clients: {}       # Named MCP client connections
-session_manager: {}   # Global session manager
 history: false        # Default for per-agent history when an agent omits history:
 attachments: {}       # Global reference/attachment policy (AttachmentsDef)
 runtime: {}           # Runtime behavior toggles (RuntimeDef)
@@ -3669,8 +3504,6 @@ agents:
     mcp: []                        # List of MCP client names
     tool_labels: {}                # Tool name -> display label mapping
     conversation_manager: null     # ConversationManagerDef
-    session_manager: null          # Per-agent SessionManagerDef (overrides global);
-                                   # ~ opts this agent out of the global one
     stream: null                   # {group, title} — how this agent's output is
                                    # labelled in the event stream (Chapter 15)
     interrupt: null                # InterruptDef (below), or true for the defaults:
@@ -3806,15 +3639,6 @@ hooks:
   - module.path:ClassName
 ```
 
-## SessionManagerDef
-
-```yaml
-session_manager:
-  provider: file | s3 | agentcore  # Built-in provider name
-  type: null                        # Custom class: module.path:ClassName (overrides provider)
-  params: {}                        # Constructor kwargs (session_id, storage_dir, etc.)
-```
-
 ## ConversationManagerDef
 
 ```yaml
@@ -3878,7 +3702,6 @@ orchestrations:
     connections:
       - agent: "target_name"      # Agent or orchestration name
         description: "..."         # Tool description for LLM
-    session_manager: null          # Override session manager
     hooks: []                      # Additional hooks
     agent_kwargs: {}               # Override agent kwargs (merged)
 ```
@@ -3896,7 +3719,6 @@ orchestrations:
     max_iterations: 20             # Max iterations
     execution_timeout: 900.0       # Total timeout (seconds)
     node_timeout: 300.0            # Per-agent timeout (seconds)
-    session_manager: null          # Swarm-level session manager
     hooks: []                      # Swarm-level hooks
 ```
 
@@ -3916,7 +3738,6 @@ orchestrations:
     execution_timeout: null        # Total timeout (seconds)
     node_timeout: null             # Per-node timeout (seconds)
     reset_on_revisit: false        # Reset agent state on revisit
-    session_manager: null          # Graph-level session manager
     hooks: []                      # Graph-level hooks
 ```
 
@@ -4188,12 +4009,6 @@ models:
     provider: bedrock
     model_id: ${MODEL}
 
-session_manager:
-  provider: file
-  params:
-    storage_dir: ./.sessions
-    session_id: ${SESSION_ID:-default}
-
 agents:
   researcher:
     model: default
@@ -4203,13 +4018,11 @@ agents:
     system_prompt: |
       You are a ${TONE} assistant.
       You specialize in research.
-    session_manager: ~              # Opt out (used in swarm)
 
   reviewer:
     model: default
     hooks: *safety_hooks
     system_prompt: "You review content."
-    session_manager: ~              # Opt out (used in swarm)
 
   qa_bot:
     model: default
@@ -4281,7 +4094,7 @@ entry: assistant
 
 **Everything you need to know about writing kaboo-workflows YAML configs — from zero to production.**
 
-kaboo-workflows lets you describe entire multi-agent systems in YAML and get back live, fully wired strands objects. This guide walks you through every configuration option, from the simplest one-agent setup to nested multi-orchestration systems with MCP servers, hooks, session persistence, conditional graph pipelines, and multi-file configs.
+kaboo-workflows lets you describe entire multi-agent systems in YAML and get back live, fully wired strands objects. This guide walks you through every configuration option, from the simplest one-agent setup to nested multi-orchestration systems with MCP servers, hooks, conditional graph pipelines, and multi-file configs.
 
 No prior YAML expertise required. We start simple and build up.
 
@@ -4295,7 +4108,7 @@ No prior YAML expertise required. We start simple and build up.
 4. [YAML Anchors — DRY Config Blocks](Chapter_04.md)
 5. [Tools — Giving Agents Superpowers](Chapter_05.md)
 6. [Hooks — Middleware for Agents](Chapter_06.md)
-7. [Session Persistence — Memory That Survives Restarts](Chapter_07.md)
+7. [Memory — Kept by the Host](Chapter_07.md)
 8. [Conversation Managers — Controlling Context Windows](Chapter_08.md)
 9. [MCP — External Tool Servers](Chapter_09.md)
 10. [Orchestrations — Multi-Agent Systems](Chapter_10.md)
@@ -7331,6 +7144,57 @@ versions of the others send, and nothing an older piece sends can be mistaken
 for an approval. Features that span the stack light up once every piece is
 upgraded — see
 [Upgrading the stack](https://gl-pgege.github.io/kaboo-docs/start-here/#upgrading-the-stack).
+
+## 0.39
+
+0.39 removes session managers. **Breaking** for configs that set
+`session_manager:` and for code that passes `session_id=` to `load_session`.
+
+### `session_manager:` is gone
+
+**Who:** configs with `session_manager:` at the top level, on an agent, or on a
+delegate, swarm or graph orchestration.
+
+An agent's memory is now kept by the host (kaboo-runtime) and handed to each
+run in `state.kaboo_memory`; the run sends every change back as `kaboo.memory`
+events (see [Chapter 7](configuration/Chapter_07.md)). A session manager was a
+second store of the same history that conflicted with it, so the key is
+removed at every level, and a config that still sets it, even to `~`, fails
+validation:
+
+```
+session_manager was removed in 0.39: an agent's memory is kept by the host
+(kaboo-runtime) and handed to each run; remove this key.
+```
+
+Delete the key:
+
+```diff
+-session_manager:
+-  provider: file
+-  params:
+-    storage_dir: ./.sessions
+ agents:
+   assistant:
+-    session_manager: ~
+```
+
+With it go `SessionManagerDef`, `resolve_session_manager`, the swarm and graph
+"cannot have a session manager" check, and the `session_manager` entries of the
+session manifest (`AgentDescriptor`, `OrchestrationDescriptor` and the
+`*ProviderDescriptor` types). A custom agent factory (`type:`) is no longer
+passed `session_manager=`.
+
+### `load_session` takes no `session_id`
+
+**Who:** code calling `load_session(config, infra, session_id=...)`.
+
+The id only named a session manager's store, so the argument is removed:
+
+```diff
+-resolved = load_session(app_config, infra, session_id=thread_id)
++resolved = load_session(app_config, infra)
+```
 
 ## 0.38
 

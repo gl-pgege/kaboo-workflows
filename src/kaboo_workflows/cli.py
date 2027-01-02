@@ -142,8 +142,6 @@ def _render_check_success_ansi(app_config: AppConfig) -> None:
         rows.append(("mcp clients", ", ".join(mcp_client_names)))
     if orch_names:
         rows.append(("orchestrations", ", ".join(orch_names)))
-    if app_config.session_manager:
-        rows.append(("session", str(app_config.session_manager.type)))
 
     hook_count = _count_hooks(app_config)
     if hook_count:
@@ -173,7 +171,6 @@ def _render_check_success_json(app_config: AppConfig) -> None:
         "mcp_clients": list(app_config.mcp_clients),
         "mcp_servers": list(app_config.mcp_servers),
         "orchestrations": list(app_config.orchestrations),
-        "session_manager": app_config.session_manager.type if app_config.session_manager else None,
         "hooks": _count_hooks(app_config),
     }
     print(json.dumps(payload))  # noqa: T201

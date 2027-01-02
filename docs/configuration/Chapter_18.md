@@ -14,7 +14,6 @@ agents: {}            # Named agent definitions (required: at least one)
 orchestrations: {}    # Named orchestration definitions
 mcp_servers: {}       # Named MCP server definitions
 mcp_clients: {}       # Named MCP client connections
-session_manager: {}   # Global session manager
 history: false        # Default for per-agent history when an agent omits history:
 attachments: {}       # Global reference/attachment policy (AttachmentsDef)
 runtime: {}           # Runtime behavior toggles (RuntimeDef)
@@ -57,8 +56,6 @@ agents:
     mcp: []                        # List of MCP client names
     tool_labels: {}                # Tool name -> display label mapping
     conversation_manager: null     # ConversationManagerDef
-    session_manager: null          # Per-agent SessionManagerDef (overrides global);
-                                   # ~ opts this agent out of the global one
     stream: null                   # {group, title} — how this agent's output is
                                    # labelled in the event stream (Chapter 15)
     interrupt: null                # InterruptDef (below), or true for the defaults:
@@ -194,15 +191,6 @@ hooks:
   - module.path:ClassName
 ```
 
-## SessionManagerDef
-
-```yaml
-session_manager:
-  provider: file | s3 | agentcore  # Built-in provider name
-  type: null                        # Custom class: module.path:ClassName (overrides provider)
-  params: {}                        # Constructor kwargs (session_id, storage_dir, etc.)
-```
-
 ## ConversationManagerDef
 
 ```yaml
@@ -266,7 +254,6 @@ orchestrations:
     connections:
       - agent: "target_name"      # Agent or orchestration name
         description: "..."         # Tool description for LLM
-    session_manager: null          # Override session manager
     hooks: []                      # Additional hooks
     agent_kwargs: {}               # Override agent kwargs (merged)
 ```
@@ -284,7 +271,6 @@ orchestrations:
     max_iterations: 20             # Max iterations
     execution_timeout: 900.0       # Total timeout (seconds)
     node_timeout: 300.0            # Per-agent timeout (seconds)
-    session_manager: null          # Swarm-level session manager
     hooks: []                      # Swarm-level hooks
 ```
 
@@ -304,7 +290,6 @@ orchestrations:
     execution_timeout: null        # Total timeout (seconds)
     node_timeout: null             # Per-node timeout (seconds)
     reset_on_revisit: false        # Reset agent state on revisit
-    session_manager: null          # Graph-level session manager
     hooks: []                      # Graph-level hooks
 ```
 

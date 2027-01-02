@@ -7,7 +7,7 @@ Key Features:
     - Discriminated union for orchestration modes (delegate, swarm, graph)
     - Cross-section name collision detection via joint namespaces
     - Reference field descriptors for automated name sanitization
-    - Inline and named model/hook/session_manager resolution
+    - Inline and named model/hook resolution
 """
 
 from __future__ import annotations
@@ -15,6 +15,19 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+SESSION_MANAGER_REMOVED = (
+    "session_manager was removed in 0.39: an agent's memory is kept by the host "
+    "(kaboo-runtime) and handed to each run; remove this key. "
+    "See docs/upgrading.md#039"
+)
+
+
+def _reject_session_manager(data: Any) -> Any:
+    """Fail a config that still sets the removed ``session_manager:`` key."""
+    if isinstance(data, dict) and "session_manager" in data:
+        raise ValueError(SESSION_MANAGER_REMOVED)
+    return data
 
 
 class BedrockRetriesDef(BaseModel):
@@ -130,27 +143,6 @@ class ConversationManagerDef(BaseModel):
     """
 
     type: str
-    params: dict[str, Any] = Field(default_factory=dict)
-
-
-class SessionManagerDef(BaseModel):
-    """Session manager configuration.
-
-    Built-in providers: ``"file"``, ``"s3"``, ``"agentcore"``.
-
-    For a custom class, set ``type`` to an import path
-    (``"module.path:ClassName"``).  The class must be a subclass of
-    ``strands.session.SessionManager``.  When ``type`` is set, ``provider``
-    is ignored.
-
-    Session ID resolution order:
-      1. Runtime override (e.g., HTTP session header)
-      2. ``params.session_id``
-      3. Random UUID (fresh session per CLI run)
-    """
-
-    provider: str = "file"
-    type: str | None = None
     params: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -595,13 +587,17 @@ class AgentDef(BaseModel):
     mcp: list[str] = Field(default_factory=list)
     tool_labels: dict[str, str] = Field(default_factory=dict)
     conversation_manager: ConversationManagerDef | None = None
-    session_manager: SessionManagerDef | None = None
     stream: StreamDef | None = None
     interrupt: InterruptDef | None = None
     history: HistoryDef | bool | None = None
     context: ContextDef | None = None
     attachments: AgentAttachmentsDef | str | bool | None = None
     output_schema: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_session_manager(cls, data: Any) -> Any:
+        return _reject_session_manager(data)
 
     @model_validator(mode="after")
     def _normalize_history(self) -> AgentDef:
@@ -663,13 +659,17 @@ class DelegateOrchestrationDef(BaseModel):
     mode: Literal["delegate"] = "delegate"
     entry_name: str
     connections: list[DelegateConnectionDef]
-    session_manager: SessionManagerDef | None = None
     hooks: list[HookDef | str] = Field(default_factory=list)
     agent_kwargs: dict[str, Any] = Field(default_factory=dict)
     """Merged over the entry agent's ``agent_kwargs`` (orchestration wins).
 
     Common uses: ``system_prompt``, ``callback_handler``, ``conversation_manager``.
     """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_session_manager(cls, data: Any) -> Any:
+        return _reject_session_manager(data)
 
     @classmethod
     def reference_fields(cls) -> dict[str, str]:
@@ -699,8 +699,12 @@ class SwarmOrchestrationDef(BaseModel):
     max_iterations: int = 20
     execution_timeout: float = 900.0
     node_timeout: float = 300.0
-    session_manager: SessionManagerDef | None = None
     hooks: list[HookDef | str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_session_manager(cls, data: Any) -> Any:
+        return _reject_session_manager(data)
 
     @model_validator(mode="after")
     def _validate_chat_output(self) -> SwarmOrchestrationDef:
@@ -750,10 +754,14 @@ class GraphOrchestrationDef(BaseModel):
     execution_timeout: float | None = None
     node_timeout: float | None = None
     reset_on_revisit: bool = False
-    session_manager: SessionManagerDef | None = None
     entry_name: str
     chat_output: str | None = None
     hooks: list[HookDef | str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_session_manager(cls, data: Any) -> Any:
+        return _reject_session_manager(data)
 
     def node_ids(self) -> set[str]:
         """Return every node id referenced by this graph (entry + edge ends)."""
@@ -846,7 +854,6 @@ class AppConfig(BaseModel):
     mcp_clients: dict[str, MCPClientDef] = Field(default_factory=dict)
     agents: dict[str, AgentDef] = Field(default_factory=dict)
     state_effects: list[StateEffectDef] = Field(default_factory=list)
-    session_manager: SessionManagerDef | None = None
     orchestrations: dict[str, OrchestrationDef] = Field(default_factory=dict)
     entry: str
     history: bool = False
@@ -871,6 +878,11 @@ class AppConfig(BaseModel):
     telemetry: TelemetryDef = Field(default_factory=TelemetryDef)
     """Opt-in OpenTelemetry tracing (see :class:`TelemetryDef`)."""
     log_level: str = "WARNING"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_session_manager(cls, data: Any) -> Any:
+        return _reject_session_manager(data)
 
     @model_validator(mode="after")
     def _validate_entry_ref(self) -> AppConfig:

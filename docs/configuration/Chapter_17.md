@@ -49,9 +49,7 @@ Cross-references are checked, raising `UnresolvedReferenceError` — which, unli
 
 ## Step 8: Resolve Infrastructure
 
-Models, MCP servers, MCP clients, and session managers are created as Python objects. Nothing is started yet.
-
-`resolve_infra()` also enforces one rule that is easier to catch here than later: a **global** `session_manager` with `provider: agentcore` is rejected, because that provider needs an `actor_id` unique to each agent.
+Models, MCP servers and MCP clients are created as Python objects. Nothing is started yet.
 
 ## Step 9: Start MCP Lifecycle
 
@@ -59,9 +57,7 @@ MCP servers are started in background threads. The pipeline waits for all server
 
 ## Step 10: Create Agents
 
-Each agent definition is resolved: model looked up, tools loaded, hooks instantiated, MCP clients attached, session manager wired. Each agent is a fresh `strands.Agent` instance.
-
-Agents that are nodes of a **swarm or graph** are checked here and rejected if they carry a session manager, global or per-agent, because strands cannot persist those (see [Chapter 7](Chapter_07.md#swarm-and-graph-agents-and-sessions)).
+Each agent definition is resolved: model looked up, tools loaded, hooks instantiated, MCP clients attached. Each agent is a fresh `strands.Agent` instance.
 
 ## Step 11: Wire Orchestrations
 
@@ -124,10 +120,6 @@ This step is useful when you want to parse and validate once at process startup,
 - resolved MCP client objects
 - a cold `mcp_lifecycle`
 
-> **Note:** `resolve_infra()` does **not** build session manager instances. Session managers are
-> created per agent and per orchestration at session time (inside `load_session()`), once a real
-> session ID is known. This avoids creating orphan filesystem folders before a session actually starts.
-
 Important nuance: **resolved** does not mean **started**.
 
 After `resolve_infra()`:
@@ -149,7 +141,7 @@ infra.mcp_lifecycle.start()
 
 ### What `load_session()` does
 
-`load_session(app_config, infra, session_id=...)` is the final step. It uses the already-started shared infrastructure to create a **fresh** `ResolvedConfig` for one session:
+`load_session(app_config, infra)` is the final step. It uses the already-started shared infrastructure to create a **fresh** `ResolvedConfig` for one session:
 
 - fresh agents
 - fresh orchestrations
@@ -183,28 +175,11 @@ infra = resolve_infra(app_config)
 infra.mcp_lifecycle.start()
 
 # Per request / websocket / tenant session
-resolved = load_session(app_config, infra, session_id="tenant-123")
+resolved = load_session(app_config, infra)
 result = resolved.entry("Hello!")
 ```
 
 This avoids paying the startup cost repeatedly while still keeping per-session agent state isolated.
-
-### Session manager nuance
-
-Session manager instances are **not** built during `resolve_infra()`. Instead, `load_session()`
-computes a single `effective_session_id` and threads it down to every agent and orchestration leaf:
-
-1. If you pass `session_id="my-id"` to `load_session()`, that value is used as-is.
-2. If you do **not** pass a `session_id` but the config declares a global `session_manager:`,
-   kaboo-workflows looks for a `session_id` in `session_manager.params`. If found, that value is
-   used; otherwise a fresh `uuid.uuid4()` is generated once and shared by all agents in that
-   call — matching the "one folder per CLI run" behaviour.
-3. If neither a `session_id` is provided nor a global `session_manager:` is configured, no session
-   manager instances are created at all. Each individual agent or orchestration with a per-agent
-   `session_manager:` will generate its own ID as usual.
-
-This design guarantees exactly one folder is created per `load_session()` call, never an orphan
-folder from `resolve_infra()`.
 
 ### When the config itself is per-request
 
@@ -238,7 +213,6 @@ clients.start(pin_clients=False)               # the run owns these sessions
 resolved = load_session(
     config,
     replace(infra, clients=clients.clients, mcp_lifecycle=clients),
-    session_id=thread_id,
 )
 ```
 

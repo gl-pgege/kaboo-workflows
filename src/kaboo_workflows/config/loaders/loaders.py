@@ -26,7 +26,6 @@ Key Features:
 from __future__ import annotations
 
 import logging
-import uuid
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -39,7 +38,7 @@ from ..resolvers import (
     resolve_infra,
     resolve_orchestrations,
 )
-from ..schema import AppConfig, GraphOrchestrationDef, SwarmOrchestrationDef
+from ..schema import AppConfig
 from .helpers import (
     merge_raw_configs,
     merge_session_overlay,
@@ -100,7 +99,7 @@ def load(config: ConfigInput | list[ConfigInput]) -> ResolvedConfig:
     3. Sanitize collection keys (spaces/special chars -> underscores)
     4. Merge sources (if multiple), detect duplicate names
     5. Validate against schema (Pydantic)
-    6. Resolve infrastructure (models, MCP — pure; no session manager)
+    6. Resolve infrastructure (models, MCP — pure)
     7. Start MCP servers (so clients can connect)
     8. Create agents (Agent.__init__ auto-starts MCP clients)
     9. Wire orchestration / entry point
@@ -121,8 +120,7 @@ def load(config: ConfigInput | list[ConfigInput]) -> ResolvedConfig:
     When multiple sources are provided, collection sections (``agents``,
     ``models``, ``mcp_servers``, ``mcp_clients``, ``orchestrations``) are
     merged. Duplicate names within the same section raise ``ValueError``.
-    Singleton fields (``entry``, ``session_manager``, ``log_level``) use
-    last-wins semantics.
+    Singleton fields (``entry``, ``log_level``, …) use last-wins semantics.
 
     **Side effect**: this function starts MCP servers during resolution.
     ``Agent.__init__`` auto-starts MCP clients (via ``process_tools()`` ->
@@ -165,7 +163,7 @@ def load_config(config: ConfigInput | list[ConfigInput]) -> AppConfig:
     (``agents``, ``models``, ``mcp_servers``, ``mcp_clients``,
     ``orchestrations``) are merged. Duplicate names within the same
     section raise ``ValueError``. Singleton fields (``entry``,
-    ``session_manager``, ``log_level``) use last-wins semantics.
+    ``log_level``, …) use last-wins semantics.
 
     Each source's ``vars:`` block is applied only to that source
     (interpolation is per-source).
@@ -278,8 +276,6 @@ def load_session_config(
 def load_session(
     config: AppConfig,
     infra: ResolvedInfra,
-    *,
-    session_id: str | None = None,
 ) -> ResolvedConfig:
     """Create agents and orchestration from already-started infrastructure.
 
@@ -288,10 +284,6 @@ def load_session(
     session per HTTP request) while creating **isolated** agents per
     session.
 
-    ``infra`` does NOT carry a session manager; instances are built per
-    agent/orchestration from ``config.session_manager`` plus an
-    ``effective_session_id`` computed here.
-
     Typical server pattern::
 
         app_config = load_config("config.yaml")
@@ -299,57 +291,21 @@ def load_session(
         infra.mcp_lifecycle.start()
 
         # Per request:
-        resolved = load_session(app_config, infra, session_id="abc")
+        resolved = load_session(app_config, infra)
 
     ``infra.mcp_lifecycle`` must already be started before calling this.
 
     Args:
         config: The validated AppConfig.
         infra: Resolved infrastructure with servers already started.
-        session_id: Optional runtime session ID. Combined with
-            ``config.session_manager.params.session_id`` (if any) and a
-            ``uuid.uuid4()`` fallback to derive a single
-            ``effective_session_id`` that is threaded into every per-agent
-            and per-orchestration session-manager resolution. When ``None``
-            and no global ``session_manager:`` is configured, leaves fall
-            back to their own UUIDs per ``resolve_session_manager``.
 
     Returns:
         ResolvedConfig with freshly created agents and entry point.
-
-    Note:
-        No ``SessionManager`` instance is built in this function; instances
-        are constructed at the leaves (``build_agent_from_def``,
-        ``OrchestrationBuilder._build_one``).
     """
-    # Compute a single effective session id for every leaf that will resolve a global SM.
-    # CLI parity:
-    # when no real session_id is supplied but the config declares a global session_manager,
-    # all leaves that fall back to that def share one fresh UUID
-    effective_session_id: str | None = session_id
-    if effective_session_id is None and config.session_manager is not None:
-        yaml_sid = (config.session_manager.params or {}).get("session_id")
-        effective_session_id = yaml_sid or str(uuid.uuid4())
-
-    # Agents used in Swarm or Graph orchestrations cannot have session_manager set.
-    # Temporary until strands-agents supports session persistence for orchestration node agents.
-    orchestration_agent_names: set[str] = set()
-    for orch in config.orchestrations.values():
-        if isinstance(orch, SwarmOrchestrationDef):
-            orchestration_agent_names.update(orch.agents)
-        elif isinstance(orch, GraphOrchestrationDef):
-            orchestration_agent_names.add(orch.entry_name)
-            for edge in orch.edges:
-                orchestration_agent_names.add(edge.from_agent)
-                orchestration_agent_names.add(edge.to_agent)
-
     agents = resolve_agents(
         agent_defs=config.agents,
         models=infra.models,
         mcp_clients=infra.clients,
-        global_session_manager_def=config.session_manager,
-        session_id=effective_session_id,
-        orchestration_agent_names=orchestration_agent_names,
         attachments=config.attachments,
     )
     orchestrators = resolve_orchestrations(
@@ -358,8 +314,6 @@ def load_session(
         agent_defs=config.agents,
         models=infra.models,
         mcp_clients=infra.clients,
-        global_session_manager_def=config.session_manager,
-        session_id=effective_session_id,
     )
 
     all_nodes = dict(agents) | orchestrators

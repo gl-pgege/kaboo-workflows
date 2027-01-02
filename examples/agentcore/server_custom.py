@@ -75,7 +75,7 @@ async def invocations(request: Request) -> StreamingResponse:
         },
     )
 
-    resolved = load_session(app_config, infra, session_id=body.get("session_id"))
+    resolved = load_session(app_config, infra)
 
     async def stream() -> AsyncIterator[str]:
         async for event in resolved.entry.stream_async(body["message"]):

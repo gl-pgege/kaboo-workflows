@@ -208,4 +208,4 @@ orchestrations:
 
 ---
 
-[Next: Chapter 7 — Session Persistence →](Chapter_07.md)
+[Next: Chapter 7 — Memory →](Chapter_07.md)

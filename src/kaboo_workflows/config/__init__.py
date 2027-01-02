@@ -29,7 +29,6 @@ from .schema import (
     MCPServerDef,
     ModelDef,
     OrchestrationDef,
-    SessionManagerDef,
     SwarmOrchestrationDef,
 )
 
@@ -50,7 +49,6 @@ __all__ = [
     "MCPServerDef",
     "ModelDef",
     "OrchestrationDef",
-    "SessionManagerDef",
     "SwarmOrchestrationDef",
     "ResolvedConfig",
     "ResolvedInfra",

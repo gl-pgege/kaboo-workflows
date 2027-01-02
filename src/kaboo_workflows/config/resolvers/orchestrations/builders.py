@@ -26,7 +26,6 @@ from ...schema import (
 from ..agents import build_agent_from_def
 from ..hooks import resolve_hook_entry
 from ..schema_prompt import build_delegate_schema_prompt
-from ..session_manager import resolve_leaf_session_manager
 from .planner import topological_sort
 
 if TYPE_CHECKING:
@@ -35,7 +34,7 @@ if TYPE_CHECKING:
     from strands.tools.mcp import MCPClient as StrandsMCPClient
 
     from ....types import Node
-    from ...schema import AgentDef, AttachmentsDef, SessionManagerDef
+    from ...schema import AgentDef, AttachmentsDef
 
 logger = logging.getLogger(__name__)
 
@@ -51,8 +50,6 @@ class OrchestrationBuilder:
         models: dict[str, Model],
         mcp_clients: dict[str, StrandsMCPClient],
         *,
-        global_session_manager_def: SessionManagerDef | None = None,
-        session_id: str | None = None,
         attachments: AttachmentsDef | None = None,
     ) -> None:
         """Initialize the OrchestrationBuilder.
@@ -68,19 +65,10 @@ class OrchestrationBuilder:
             agent_defs: Agent schema definitions for delegate forking.
             models: Resolved model objects keyed by name.
             mcp_clients: Resolved MCP client objects keyed by name.
-            global_session_manager_def: Global session manager def from
-                ``AppConfig.session_manager``, used as a fallback when an
-                orchestration declares no ``session_manager:`` of its own and
-                has not explicitly opted out.
-            session_id: Effective session id threaded down from ``load_session``.
-                Passed as ``session_id_override`` to every
-                ``resolve_session_manager`` call made by leaf builders.
             attachments: Global reference/attachment policy, forwarded to the
                 forked delegate manager so it matches declared agents.
         """
         self._configs = configs
-        self._global_sm_def = global_session_manager_def
-        self._session_id = session_id
         self._attachments = attachments
         self._nodes: dict[str, Node] = dict(agents)
         self._built: dict[str, Node] = {}
@@ -101,9 +89,6 @@ class OrchestrationBuilder:
     def _build_one(self, name: str) -> None:
         cfg = self._configs[name]
         entry_name = self._resolve_entry(name, cfg)
-
-        # No session manager resolution here — each builder (delegate/swarm/graph)
-        # applies the uniform leaf chain to cfg + global_session_manager_def + session_id.
         result = self._dispatch(name, cfg, entry_name)
         self._built[name] = result
         self._nodes[name] = result
@@ -133,28 +118,12 @@ class OrchestrationBuilder:
                 self._agent_defs,
                 self._models,
                 self._mcp_clients,
-                global_session_manager_def=self._global_sm_def,
-                session_id=self._session_id,
                 attachments=self._attachments,
             )
         if isinstance(cfg, SwarmOrchestrationDef):
-            return build_swarm(
-                name,
-                cfg,
-                self._nodes,
-                entry_name,
-                global_session_manager_def=self._global_sm_def,
-                session_id=self._session_id,
-            )
+            return build_swarm(name, cfg, self._nodes, entry_name)
         if isinstance(cfg, GraphOrchestrationDef):
-            return build_graph(
-                name,
-                cfg,
-                self._nodes,
-                entry_name,
-                global_session_manager_def=self._global_sm_def,
-                session_id=self._session_id,
-            )
+            return build_graph(name, cfg, self._nodes, entry_name)
         raise ConfigurationError(f"Unknown orchestration config type: {type(cfg).__name__}")
 
 
@@ -167,8 +136,6 @@ def build_delegate(
     models: dict[str, Model],
     mcp_clients: dict[str, StrandsMCPClient],
     *,
-    global_session_manager_def: SessionManagerDef | None = None,
-    session_id: str | None = None,
     attachments: AttachmentsDef | None = None,
 ) -> Agent:
     """Build delegate orchestration: construct a new Agent with delegate tools.
@@ -186,11 +153,6 @@ def build_delegate(
         agent_defs: All declared agent definitions.
         models: Resolved model objects keyed by name.
         mcp_clients: Resolved MCP client objects keyed by name.
-        global_session_manager_def: Global session manager def from
-            ``AppConfig.session_manager``, used as a fallback when neither the
-            orchestration nor the entry agent declares a ``session_manager:``.
-        session_id: Effective session id threaded down from ``load_session``.
-            Passed as ``session_id_override`` to ``resolve_session_manager``.
         attachments: Global reference/attachment policy applied to the forked
             manager agent (so the delegate entry gets the same manifest/tools).
 
@@ -229,15 +191,6 @@ def build_delegate(
             update={"agent_kwargs": {**entry_def.agent_kwargs, **config.agent_kwargs}}
         )
 
-    # Merge delegate-orch session_manager into the forked entry_def, same shape as
-    # the existing agent_kwargs merge. Then build_agent_from_def applies the uniform
-    # leaf chain:
-    #   - config.session_manager set        → wins over entry_def.session_manager
-    #   - config.session_manager: ~ (null)  → opts the forked entry agent out
-    #   - field absent on config            → entry_def's chain is untouched
-    if "session_manager" in config.model_fields_set:
-        entry_def = entry_def.model_copy(update={"session_manager": config.session_manager})
-
     schema_supplement = build_delegate_schema_prompt(config.connections, agent_defs)
     if schema_supplement:
         base_prompt = entry_def.system_prompt or ""
@@ -249,8 +202,6 @@ def build_delegate(
         agent_def=entry_def,
         models=models,
         mcp_clients=mcp_clients,
-        global_session_manager_def=global_session_manager_def,
-        session_id=session_id,
         extra_tools=delegate_tools,
         extra_hooks=orch_hooks,
         attachments=attachments,
@@ -270,9 +221,6 @@ def build_swarm(
     config: SwarmOrchestrationDef,
     nodes: dict[str, Node],
     entry_name: str,
-    *,
-    global_session_manager_def: SessionManagerDef | None = None,
-    session_id: str | None = None,
 ) -> Swarm:
     """Build swarm orchestration using strands Swarm.
 
@@ -284,11 +232,6 @@ def build_swarm(
         config: Swarm orchestration config.
         nodes: Dict of name -> Agent or MultiAgentBase.
         entry_name: Name of the entry/starting agent.
-        global_session_manager_def: Global session manager def from
-            ``AppConfig.session_manager``, used as a fallback when the
-            orchestration declares no ``session_manager:`` of its own.
-        session_id: Effective session id threaded down from ``load_session``.
-            Passed as ``session_id_override`` to ``resolve_session_manager``.
 
     Returns:
         A strands Swarm instance — callable with ``swarm(task)``.
@@ -297,13 +240,6 @@ def build_swarm(
         ConfigurationError: If any referenced node is not an Agent.
     """
     from strands import Agent as _Agent
-
-    session_manager = resolve_leaf_session_manager(
-        leaf_def=config.session_manager,
-        leaf_is_set="session_manager" in config.model_fields_set,
-        global_def=global_session_manager_def,
-        session_id=session_id,
-    )
 
     node_agents = []
     for agent_name in config.agents:
@@ -332,7 +268,6 @@ def build_swarm(
         max_iterations=config.max_iterations,
         execution_timeout=config.execution_timeout,
         node_timeout=config.node_timeout,
-        session_manager=session_manager,
         hooks=hooks,
     )
 
@@ -342,9 +277,6 @@ def build_graph(
     config: GraphOrchestrationDef,
     nodes: dict[str, Node],
     entry_name: str,
-    *,
-    global_session_manager_def: SessionManagerDef | None = None,
-    session_id: str | None = None,
 ) -> Graph:
     """Build graph orchestration using strands GraphBuilder.
 
@@ -357,25 +289,12 @@ def build_graph(
         config: Graph orchestration config with edges.
         nodes: Dict of name -> Agent or MultiAgentBase.
         entry_name: Name of the entry node.
-        global_session_manager_def: Global session manager def from
-            ``AppConfig.session_manager``, used as a fallback when the
-            orchestration declares no ``session_manager:`` of its own.
-        session_id: Effective session id threaded down from ``load_session``.
-            Passed as ``session_id_override`` to ``resolve_session_manager``.
 
     Returns:
         A strands Graph instance — callable with ``graph(task)``.
     """
     builder = GraphBuilder()
     builder.set_graph_id(name)
-    session_manager = resolve_leaf_session_manager(
-        leaf_def=config.session_manager,
-        leaf_is_set="session_manager" in config.model_fields_set,
-        global_def=global_session_manager_def,
-        session_id=session_id,
-    )
-    if session_manager is not None:
-        builder.set_session_manager(session_manager)
 
     referenced_nodes: set[str] = {entry_name}
     for edge in config.edges:

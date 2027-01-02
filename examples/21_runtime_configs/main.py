@@ -78,7 +78,7 @@ def main() -> None:
         # this run only — the service keeps serving.
         config = load_session_config(base, submitted)
         infra = resolve_infra(config)
-        resolved = load_session(config, infra, session_id=f"thread-{label}")
+        resolved = load_session(config, infra)
         try:
             print(f"\n{label}")
             print(f"  entry:  {config.entry}")

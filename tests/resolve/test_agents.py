@@ -9,8 +9,6 @@ import pytest
 from strands import Agent
 
 from kaboo_workflows.config.resolvers.agents import build_agent_from_def, resolve_agents
-from kaboo_workflows.config.schema import SessionManagerDef
-from kaboo_workflows.exceptions import ConfigurationError
 from tests.factories import agent_def
 from tests.fakes import FakeModel
 
@@ -59,15 +57,3 @@ def test_custom_factory_returning_non_agent_raises_type_error():
     bad = agent_def(model="fast", type="builtins:dict")
     with pytest.raises(TypeError):
         build_agent_from_def("a", bad, _models(), {})
-
-
-def test_swarm_or_graph_node_with_session_manager_fails_fast():
-    node = agent_def(model="fast", session_manager=SessionManagerDef(provider="file"))
-    with pytest.raises(ConfigurationError):
-        build_agent_from_def(
-            "a",
-            node,
-            _models(),
-            {},
-            orchestration_agent_names={"a"},
-        )

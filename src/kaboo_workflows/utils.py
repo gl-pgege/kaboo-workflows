@@ -47,7 +47,7 @@ def load_object(spec: str, *, target: str = "object") -> Any:
     This is the **unified entry point** for resolving any
     ``module.path:ObjectName`` or ``./file.py:ObjectName`` import spec
     used throughout the config layer (agent factories, MCP server
-    factories, model classes, session manager classes, hook classes,
+    factories, model classes, hook classes,
     graph-edge conditions, etc.).
 
     The ``target`` kwarg is used **only** in error messages so that

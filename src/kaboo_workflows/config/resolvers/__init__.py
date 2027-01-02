@@ -9,7 +9,6 @@ from .hooks import resolve_hook, resolve_hook_entry
 from .mcp import resolve_mcp_client, resolve_mcp_server, resolve_tools
 from .models import resolve_model
 from .orchestrations import resolve_orchestrations
-from .session_manager import resolve_session_manager
 
 __all__ = [
     "ResolvedConfig",
@@ -24,6 +23,5 @@ __all__ = [
     "resolve_model",
     "resolve_orchestrations",
     "resolve_run_clients",
-    "resolve_session_manager",
     "resolve_tools",
 ]

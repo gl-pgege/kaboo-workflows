@@ -4,8 +4,8 @@
 (``InvokeModelStage``), which hands it a deep copy of ``agent.messages`` before
 every model call. Whatever it changes reaches the model only: the agent's own
 messages, the chat the client renders and stores (``MESSAGES_SNAPSHOT``), the
-transcript captured into ``kaboo_sessions`` and anything a session manager
-persists all keep the original conversation.
+transcript captured into ``kaboo_sessions`` and the memory handed back to the
+host all keep the original conversation.
 
 On every call it drops thinking that ends an assistant message, and any message
 that leaves empty, since Bedrock rejects a conversation with either: a reply
