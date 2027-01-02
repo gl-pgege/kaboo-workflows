@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## v0.38.0 (2027-01-02)
+
+### BREAKING CHANGE
+
+- the entry agent no longer sees attached files by itself. ag-ui-strands used
+to fetch every file part in the messages and hand the bytes to the entry agent
+whatever its `attachments:` said (so a `reference` or `none` agent saw them, and
+a file-only message whose file couldn't be fetched failed with
+MEDIA_RESOLUTION_FAILED). The run now works on a copy whose file parts are
+notes, `[Attached file: <name>]`, and files reach a model only through the
+references: the manifest, the media once for the newest message (`inline`), or
+`fetch_attachment`. To keep an entry agent looking at files, give it
+`attachments: inline`. `install_agui_strands_fetch` is removed. See
+docs/upgrading.md#038.
+
+### Feat
+
+- **references**: `attachments:` is the only way files reach a model; earlier messages' files are no longer re-sent every turn
+
 ## v0.37.1 (2027-01-01)
 
 ### Fix
