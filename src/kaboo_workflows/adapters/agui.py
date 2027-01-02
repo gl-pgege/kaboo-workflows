@@ -832,13 +832,11 @@ def _build_session(
             ),
             ToolOutcomes(),
             HistoryHook(memory_key, enabled=True, policy=policy),
+            # Publishes the approvals the entry waits on for the host (on the clone, whose
+            # _interrupt_state holds them).
+            SessionStateHook(),
             *forwarded_hooks,
         ]
-
-        # Durable interrupts without a store, on by default. Goes on the clone
-        # because that is the agent whose _interrupt_state holds the pending gate.
-        if bool(getattr(runtime_def, "persist_session_state", True)):
-            forwarded_hooks = [SessionStateHook(), *forwarded_hooks]
 
         agui_agent = StrandsAgent(
             agent=entry,

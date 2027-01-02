@@ -45,7 +45,7 @@ Here is the full list of top-level keys you can put in a config file:
 | `memory` | bool | No | Whether an agent that omits `memory:` remembers across turns. Default: `true`. See [Memory](../workflows/memory.md). |
 | `attachments` | dict | No | How agents receive files and references. Default: reference mode with the fetch tool on. See [Chapter 19](Chapter_19.md). |
 | `telemetry` | dict | No | OpenTelemetry export. Off unless `enabled: true`. See [Chapter 15](Chapter_15.md). |
-| `runtime` | dict | No | Runtime behaviour switches (`allow_invocation_overrides`, `persist_session_state`). |
+| `runtime` | dict | No | Runtime behaviour switches (`allow_invocation_overrides`). |
 | `log_level` | string | No | Logging level for kaboo_workflows. Default: `"WARNING"`. |
 
 Two keys behave differently from the rest. `vars` is consumed during

@@ -30,6 +30,13 @@ def _reject_session_manager(data: Any) -> Any:
     return data
 
 
+PERSIST_SESSION_STATE_REMOVED = (
+    "runtime.persist_session_state was removed in 0.39: what an agent waits on is part of "
+    "its memory, which the host hands every run; remove this key, and call the AG-UI "
+    "endpoint only from your server. See docs/upgrading.md#039"
+)
+
+
 MEMORY_KEYS_REMOVED = {
     "history": (
         "history: was replaced in 0.39 by memory:, whose limits are shares of the "
@@ -490,16 +497,20 @@ class RuntimeDef(BaseModel):
       invocation. Submit the run's whole config instead
       (``create_agui_app(session_config_key=...)``): it expresses the prompt and
       model along with the structure this flag could not reach.
-    - ``persist_session_state`` — carry agent session state (pending interrupts)
-      on the AG-UI state channel, so a paused approval survives a restart
-      without configuring a session store. On by default, because the AG-UI
-      client is normally a host server and the channel is server-to-server. Set
-      ``False`` when the endpoint is exposed directly to browsers: a client that
-      can edit gate state could approve its own interrupts.
+
+    What an agent waits on is part of its memory, which the host hands every
+    run, so the AG-UI endpoint is always called by a trusted host (your server),
+    never straight from a browser.
     """
 
     allow_invocation_overrides: bool = False
-    persist_session_state: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def _removed(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "persist_session_state" in data:
+            raise ValueError(PERSIST_SESSION_STATE_REMOVED)
+        return data
 
 
 class AgentAttachmentsDef(BaseModel):

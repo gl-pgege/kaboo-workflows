@@ -4,19 +4,20 @@ What changes between releases that you might have to act on, with the code
 before and after. Each release lists who is affected; if none of it applies to
 you, upgrading is a version bump.
 
-The kaboo libraries can be upgraded in any order. Each one reads what the older
-versions of the others send, and nothing an older piece sends can be mistaken
-for an approval. Features that span the stack light up once every piece is
-upgraded — see
+Each release says whether it must go out together with other kaboo libraries;
+otherwise they can be upgraded in any order. See
 [Upgrading the stack](https://gl-pgege.github.io/kaboo-docs/start-here/#upgrading-the-stack).
 
 ## 0.39
 
-0.39 removes session managers and replaces `history:` and
+0.39 gives every agent, the entry agent included, its own memory kept by the
+host, removes session managers, and replaces `history:` and
 `context.clear_tool_results:` with one `memory:` block sized from the model's
-context window. **Breaking** for configs that set `session_manager:`,
-`history:` or `context:`, for code that passes `session_id=` to `load_session`,
-and for workflows whose sub-agents relied on forgetting by default.
+context window. **Breaking** for every host, and for configs that set
+`session_manager:`, `history:`, `context:` or `runtime.persist_session_state`.
+
+**Upgrade together:** kaboo-workflows 0.39, kaboo-runtime 0.13, kaboo-react
+0.17 and kaboo-workspace 0.6.
 
 ### `session_manager:` is gone
 
@@ -151,6 +152,91 @@ sooner than a `keep: masked` agent did by default, lower `compact_at` and
 `compact_at_tokens`, `compact_to_tokens`, `keep_recent_turns`, `min_chars`,
 `keep_tools` and `summarizer`; `keep` and `summarize_over` are gone. With them
 go `HistoryDef`, `ClearToolResultsDef` and `ContextDef`.
+
+### The host owns every agent's memory, the entry agent's too
+
+**Who:** everyone serving a workflow (`create_agui_app`, `kaboo-serve`).
+
+Every agent, the entry agent included, now keeps its own memory, which the host
+hands each run in the hidden state key `kaboo_memory` and receives back as
+`kaboo.memory` events as the agent works
+([the contract](workflows/memory.md#how-memory-reaches-the-agent)). The entry
+agent no longer rebuilds its history from the client's transcript (ag-ui-strands'
+replay is off), and sub-agents' transcripts no longer travel in
+`kaboo_sessions.history`.
+
+- **On kaboo-runtime:** upgrade it to 0.13 at the same time; it implements the
+  contract. The two can't be upgraded one at a time: an older runtime sends no
+  memory, so every run would start with none.
+- **On another host:** implement the contract: store each agent's memory
+  (versioned), send it in `kaboo_memory` every run, send only messages no memory
+  has taken in, and apply `kaboo.memory` changes in order.
+- **Existing conversations** have no memory. A host decides what happens to
+  them: kaboo-runtime leaves that to the app (EndofSzn makes them read-only).
+
+Check it worked: send a message, then ask about something only the agent's
+earlier tool results said; restart the agent service between two turns and ask
+again.
+
+### `kaboo_sessions` holds only approvals and paused delegates
+
+**Who:** hosts or tests that read or write `kaboo_sessions`.
+
+`kaboo_sessions.history` and `kaboo_sessions.paused.interrupt_state` are gone
+(both are memory now). What remains: `approvals` (what the host matches answers
+against) and `paused.delegates`. A run that came in with sessions always writes
+them back, emptied when nothing waits, so a host never replays answered
+approvals.
+
+### A message sent while something waits is skipped on the server
+
+**Who:** apps whose client answered open requests before sending a new message
+(kaboo-react's `skipOpenRequests` before 0.17), and hosts that record approval
+decisions.
+
+Send the new message as it is, with answers the person already gave as tool
+results. In the same run the agent closes every open call with "Skipped: the
+person sent a new message instead of answering" (a delegate paused inside the
+batch too), emits the results so the chat's cards close, and sends
+`kaboo.skipped {interruptIds}`; kaboo-runtime 0.13 hands those approvals to
+`onDecision` as `skipped`. Upgrade kaboo-react to 0.17, which stops answering
+them itself.
+
+A resume whose answers match nothing the agent waits on now fails with
+`RESUME_NO_SESSION` instead of running as if nothing was asked.
+
+### Stop reaches the agent
+
+**Who:** hosts with a Stop button.
+
+A request with `forwardedProps.kabooCancel: true` for the thread stops its
+running agent cleanly (strands closes the calls it hasn't run; the run ends and
+its memory goes out). kaboo-runtime 0.13 sends it through its `cancelRun`
+option; on AgentCore, send it on the run's own session id. Without it, a stopped
+run carries on until it finishes by itself.
+
+### Agents are never trimmed by strands
+
+**Who:** agents without a `conversation_manager:`.
+
+Every agent now gets strands' `NullConversationManager` unless its config names
+one. Before, strands' default sliding window kept only the last 40 messages,
+silently, even within one long turn. Memory is shortened only by `memory:`
+compaction.
+
+### `runtime.persist_session_state` is gone
+
+**Who:** configs that set it.
+
+What an agent waits on is part of its memory, which the host always hands the
+run, so the switch has nothing left to turn off. Remove it. The AG-UI endpoint
+must be called only by your server, never straight from a browser (it always
+should have been).
+
+### Dependencies
+
+strands-agents 1.69 or later (cooperative cancel) and ag-ui-strands 1.2.1 or
+later.
 
 ## 0.38
 

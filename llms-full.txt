@@ -892,7 +892,7 @@ Here is the full list of top-level keys you can put in a config file:
 | `memory` | bool | No | Whether an agent that omits `memory:` remembers across turns. Default: `true`. See [Memory](../workflows/memory.md). |
 | `attachments` | dict | No | How agents receive files and references. Default: reference mode with the fetch tool on. See [Chapter 19](Chapter_19.md). |
 | `telemetry` | dict | No | OpenTelemetry export. Off unless `enabled: true`. See [Chapter 15](Chapter_15.md). |
-| `runtime` | dict | No | Runtime behaviour switches (`allow_invocation_overrides`, `persist_session_state`). |
+| `runtime` | dict | No | Runtime behaviour switches (`allow_invocation_overrides`). |
 | `log_level` | string | No | Logging level for kaboo_workflows. Default: `"WARNING"`. |
 
 Two keys behave differently from the rest. `vars` is consumed during
@@ -1759,7 +1759,7 @@ kaboo-workflows keeps no store of its own for what agents remember. The host tha
 
 Outside a host, with `load()` or `load_session()`, agents start fresh each time they are built and keep their messages only for as long as the Python objects live.
 
-Pending human-in-the-loop interrupts are a separate concern and are handled for you — see [Pending interrupts survive a restart without a store](#pending-interrupts-survive-a-restart-without-a-store) at the end of this chapter.
+A pending question or approval is part of the agent's memory too — see [A paused run resumes anywhere](#a-paused-run-resumes-anywhere) at the end of this chapter.
 
 ## The Multi-Tenant Server Pattern
 
@@ -1781,31 +1781,18 @@ def handle_request(message: str):
 
 MCP servers are shared across sessions (started once), but agents are created fresh per session.
 
-## Pending Interrupts Survive a Restart Without a Store
+## A Paused Run Resumes Anywhere
 
-Memory holds the *conversation*. A pause is different: when an agent waits on a question or a gated tool, what has to survive is the open gate, and it lives in the agent object's own interrupt state. That object is per-process, so before this existed a restart between the question and the answer stranded the approval — the user clicked approve and got "No agent session found for resume".
+When an agent waits on a question or a gated tool, what it waits on (strands' interrupt state, with the calls of the batch it already finished) is saved with its memory, in the same `kaboo.memory` change as the messages. There is nothing to configure:
 
-There is nothing to configure. Serving through `create_agui_app`, the paused checkpoint travels on the AG-UI **state channel** under `kaboo_sessions.paused`, beside the agents' transcripts:
+- The run that answers builds the agent fresh from its memory, restores what it waited on, and resumes — on a restarted process, a second replica, or days later.
+- A resume whose answers match nothing the agent waits on fails with `RESUME_NO_SESSION` instead of running as if nothing was asked.
+- A new message instead of an answer skips what was waiting, in the same run: each open call is closed with "Skipped: the person sent a new message instead of answering" (answers the person already gave are kept), a delegate paused inside the batch has its open call closed the same way, and a `kaboo.skipped` event names the interrupts so the host can record the approvals as skipped.
+- Where a delegate paused is carried under `kaboo_sessions.paused.delegates`, with the approvals waiting (`kaboo_sessions.approvals`) that the host matches answers against.
 
-- On the way out, it is written in the run's closing `STATE_DELTA`, which your host already persists.
-- On the way in, it is read from `RunAgentInput.state` and restored onto the agent that runs the resume — including one that has never seen the conversation, which is how a resume works after a restart, on a second replica, or when the session is rebuilt per run.
-- A new message instead of a resume supersedes the gate, on a fresh process as on a warm one. Nothing is restored, the paused call is closed, and the cleared state goes out, so a host replaying an older snapshot cannot bring back a gate already answered.
+Memory and sessions arrive from the caller, so trusting them means trusting the caller: the AG-UI endpoint is always called by your own server (a browser talks to your API, your API talks to kaboo), never exposed straight to a browser.
 
-Hosts on [kaboo-runtime](https://github.com/gl-pgege/kaboo-runtime) get this end to end for free, because the runtime persists state snapshots per thread and replays them into the next run.
-
-Turn it off in the one case where it would be wrong:
-
-```yaml
-runtime:
-  persist_session_state: false
-```
-
-The gate arrives from the client, so trusting it means trusting the client. That is correct when the AG-UI endpoint is called by your own server (the supported topology — a browser talks to your API, your API talks to kaboo), and wrong if you expose `/invocations` straight to a browser, where a user could hand you back a gate you never issued.
-
-Two details worth knowing:
-
-- A warm agent's own state wins over the incoming copy, so a stale snapshot cannot resurrect a gate that was already answered.
-- Swarm and Graph entries are not covered: strands does not yet support persistence for orchestration node agents, so a multi-agent entry still relies on the process staying up. A plain-agent entry — including one with delegates — is fully covered.
+Swarm and Graph entries are not covered: strands does not support restoring orchestration node agents, so a multi-agent entry still relies on the process staying up. A plain-agent entry — including one with delegates — is fully covered.
 
 ---
 
@@ -3606,10 +3593,6 @@ agents:
 
 ```yaml
 runtime:
-  persist_session_state: true        # Carry pending interrupts on the AG-UI state
-                                     # channel, so an approval survives a restart
-                                     # (Chapter 7). Disable only when the AG-UI
-                                     # endpoint is exposed straight to a browser.
   allow_invocation_overrides: false  # DEPRECATED — apply forwardedProps.agent_config
                                      # (system_prompt / model_id) per invocation.
                                      # Submit a config instead (Chapter 13).
@@ -7154,19 +7137,20 @@ What changes between releases that you might have to act on, with the code
 before and after. Each release lists who is affected; if none of it applies to
 you, upgrading is a version bump.
 
-The kaboo libraries can be upgraded in any order. Each one reads what the older
-versions of the others send, and nothing an older piece sends can be mistaken
-for an approval. Features that span the stack light up once every piece is
-upgraded — see
+Each release says whether it must go out together with other kaboo libraries;
+otherwise they can be upgraded in any order. See
 [Upgrading the stack](https://gl-pgege.github.io/kaboo-docs/start-here/#upgrading-the-stack).
 
 ## 0.39
 
-0.39 removes session managers and replaces `history:` and
+0.39 gives every agent, the entry agent included, its own memory kept by the
+host, removes session managers, and replaces `history:` and
 `context.clear_tool_results:` with one `memory:` block sized from the model's
-context window. **Breaking** for configs that set `session_manager:`,
-`history:` or `context:`, for code that passes `session_id=` to `load_session`,
-and for workflows whose sub-agents relied on forgetting by default.
+context window. **Breaking** for every host, and for configs that set
+`session_manager:`, `history:`, `context:` or `runtime.persist_session_state`.
+
+**Upgrade together:** kaboo-workflows 0.39, kaboo-runtime 0.13, kaboo-react
+0.17 and kaboo-workspace 0.6.
 
 ### `session_manager:` is gone
 
@@ -7301,6 +7285,91 @@ sooner than a `keep: masked` agent did by default, lower `compact_at` and
 `compact_at_tokens`, `compact_to_tokens`, `keep_recent_turns`, `min_chars`,
 `keep_tools` and `summarizer`; `keep` and `summarize_over` are gone. With them
 go `HistoryDef`, `ClearToolResultsDef` and `ContextDef`.
+
+### The host owns every agent's memory, the entry agent's too
+
+**Who:** everyone serving a workflow (`create_agui_app`, `kaboo-serve`).
+
+Every agent, the entry agent included, now keeps its own memory, which the host
+hands each run in the hidden state key `kaboo_memory` and receives back as
+`kaboo.memory` events as the agent works
+([the contract](workflows/memory.md#how-memory-reaches-the-agent)). The entry
+agent no longer rebuilds its history from the client's transcript (ag-ui-strands'
+replay is off), and sub-agents' transcripts no longer travel in
+`kaboo_sessions.history`.
+
+- **On kaboo-runtime:** upgrade it to 0.13 at the same time; it implements the
+  contract. The two can't be upgraded one at a time: an older runtime sends no
+  memory, so every run would start with none.
+- **On another host:** implement the contract: store each agent's memory
+  (versioned), send it in `kaboo_memory` every run, send only messages no memory
+  has taken in, and apply `kaboo.memory` changes in order.
+- **Existing conversations** have no memory. A host decides what happens to
+  them: kaboo-runtime leaves that to the app (EndofSzn makes them read-only).
+
+Check it worked: send a message, then ask about something only the agent's
+earlier tool results said; restart the agent service between two turns and ask
+again.
+
+### `kaboo_sessions` holds only approvals and paused delegates
+
+**Who:** hosts or tests that read or write `kaboo_sessions`.
+
+`kaboo_sessions.history` and `kaboo_sessions.paused.interrupt_state` are gone
+(both are memory now). What remains: `approvals` (what the host matches answers
+against) and `paused.delegates`. A run that came in with sessions always writes
+them back, emptied when nothing waits, so a host never replays answered
+approvals.
+
+### A message sent while something waits is skipped on the server
+
+**Who:** apps whose client answered open requests before sending a new message
+(kaboo-react's `skipOpenRequests` before 0.17), and hosts that record approval
+decisions.
+
+Send the new message as it is, with answers the person already gave as tool
+results. In the same run the agent closes every open call with "Skipped: the
+person sent a new message instead of answering" (a delegate paused inside the
+batch too), emits the results so the chat's cards close, and sends
+`kaboo.skipped {interruptIds}`; kaboo-runtime 0.13 hands those approvals to
+`onDecision` as `skipped`. Upgrade kaboo-react to 0.17, which stops answering
+them itself.
+
+A resume whose answers match nothing the agent waits on now fails with
+`RESUME_NO_SESSION` instead of running as if nothing was asked.
+
+### Stop reaches the agent
+
+**Who:** hosts with a Stop button.
+
+A request with `forwardedProps.kabooCancel: true` for the thread stops its
+running agent cleanly (strands closes the calls it hasn't run; the run ends and
+its memory goes out). kaboo-runtime 0.13 sends it through its `cancelRun`
+option; on AgentCore, send it on the run's own session id. Without it, a stopped
+run carries on until it finishes by itself.
+
+### Agents are never trimmed by strands
+
+**Who:** agents without a `conversation_manager:`.
+
+Every agent now gets strands' `NullConversationManager` unless its config names
+one. Before, strands' default sliding window kept only the last 40 messages,
+silently, even within one long turn. Memory is shortened only by `memory:`
+compaction.
+
+### `runtime.persist_session_state` is gone
+
+**Who:** configs that set it.
+
+What an agent waits on is part of its memory, which the host always hands the
+run, so the switch has nothing left to turn off. Remove it. The AG-UI endpoint
+must be called only by your server, never straight from a browser (it always
+should have been).
+
+### Dependencies
+
+strands-agents 1.69 or later (cooperative cancel) and ag-ui-strands 1.2.1 or
+later.
 
 ## 0.38
 
@@ -8144,8 +8213,7 @@ approval. The tool body runs from the top on resume, with the person's edits.
 
 - **The agent** offers them when its `remember` allows, and only when the host
   remembers decisions: the host sends `forwardedProps.kaboo_grants`, and the run
-  publishes its open requests in `kaboo_sessions.approvals` (on by default; see
-  `runtime.persist_session_state`).
+  publishes its open requests in `kaboo_sessions.approvals`.
 - **The host** saves the person's decision and sends the permissions on every
   run as `kaboo_grants: [{tool, subject, scope}]`. A call matching one runs
   without asking. kaboo-runtime does this when given a grant store.
@@ -8275,19 +8343,18 @@ and
 ## A pause outlives the process that opened it
 
 A pause can last hours, which makes it the thing most likely to be interrupted
-by a deploy. The paused agent's checkpoint, and the place of every delegate it
-left paused, travel on the AG-UI state channel in `kaboo_sessions.paused` and
-are restored onto whichever process runs the next turn, including one that has
-never seen the conversation. A resume therefore works after a restart, on a
-second replica, and when the session is rebuilt per run.
+by a deploy. What the paused agent waits on is saved with its memory, and where
+every delegate it left paused is carried in `kaboo_sessions.paused`; whichever
+process runs the next turn builds the agent fresh from them, including one that
+has never seen the conversation. A resume therefore works after a restart, on a
+second replica, and days later.
 
-Only a resume restores it: a new message supersedes the pause, on a fresh
-process as on a warm one, so a host that replays an older state cannot bring
-back a gate already answered. A run restores it once: when a hook sends the
-agent back for another pass in the same run, the answered gate stays answered
-and its tools don't run again. Nothing to configure; see
-[Chapter 7](../configuration/Chapter_07.md#pending-interrupts-survive-a-restart-without-a-store)
-for the switch that turns it off and why you would.
+A new message instead of an answer skips the pause in the same run (the open
+calls are closed as skipped, answers already given kept, and the host told
+which approvals were skipped). A run restores a gate once: when a hook sends
+the agent back for another pass in the same run, the answered gate stays
+answered and its tools don't run again. Nothing to configure; see
+[Chapter 7](../configuration/Chapter_07.md#a-paused-run-resumes-anywhere).
 
 ## Proven by
 
@@ -8590,6 +8657,61 @@ sent those as short notes, and old tool results past `in_turn_clear_at` cleared;
 see [Chapter 8](../configuration/Chapter_08.md#what-the-model-is-sent). Both
 change only what the model is sent. The chat the client stores and the memory
 the host keeps hold the original calls.
+
+## How memory reaches the agent
+
+This is the contract between a served workflow and its host. [kaboo-runtime](https://github.com/gl-pgege/kaboo-runtime)
+0.13 implements it; another host must implement all of it.
+
+**In:** every run carries every agent's memory in the hidden state key
+`kaboo_memory`, a list with one entry per agent (its memory key):
+
+```json
+{
+  "agentKey": "assistant",
+  "version": 14,
+  "messages": [{"role": "user", "content": [{"text": "set New York's tax rate to 8.25%"}]}],
+  "interruptState": null,
+  "agentState": null,
+  "consumedMessageIds": ["m-41", "a-41"]
+}
+```
+
+`messages` are strands messages in JSON form (bytes base64-encoded as strands
+encodes them); `interruptState` is what the agent waits on (strands'
+`_InterruptState`), `agentState` its `agent.state`. `consumedMessageIds` are the
+client message ids the agent has accounted for: taken in, or produced. The
+run never reads history from the client's `messages`: it builds the entry agent
+fresh from its memory and takes in only the messages whose ids no memory holds
+(the person's message, a background result, answers to its questions). The host
+sends only those. `kaboo_memory` never goes past the adapter, so it isn't echoed
+in a state snapshot.
+
+**Out:** every change is sent as it happens, as a `CUSTOM` event named
+`kaboo.memory` with `{changes: [...]}`, in order, after `RUN_STARTED` and
+before the run's end:
+
+- `{"kind": "append", "agentKey", "messages", "consumedMessageIds"?, "interruptState"?, "agentState"?}`
+  adds messages to the end;
+- `{"kind": "replace", "agentKey", "memory": {"messages", "consumedMessageIds", "interruptState", "agentState"}}`
+  replaces the whole memory (compaction, or a memory changed in the middle).
+
+A key absent from a change leaves that field as it was. The host applies the
+changes in order, each from the version the previous one left, and must end the
+run rather than overwrite a memory another run moved on. It never shows or logs
+them.
+
+**Also out:** `kaboo.skipped {interruptIds}` when a new message skipped what the
+agent waited on (the host records those approvals as skipped), and the
+approvals waiting and where delegates paused under `kaboo_sessions` in the run's
+closing `STATE_DELTA`.
+
+**Stop:** a request to the same endpoint, for the same thread, with
+`forwardedProps.kabooCancel: true` asks the running agent to stop: strands
+closes the calls it hasn't run, the run ends as usual and its last memory
+changes go out. It answers `{"cancelled": true|false}` at once. On AgentCore,
+send it on the run's own session id, so it reaches the process running the
+run; AgentCore never tells an agent its caller left.
 
 ## Run
 

@@ -4,6 +4,41 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## v0.39.0 (2027-01-02)
+
+Upgrade together with kaboo-runtime 0.13, kaboo-react 0.17 and kaboo-workspace 0.6. See docs/upgrading.md#039.
+
+### BREAKING CHANGE
+
+- **Every agent keeps its own memory, kept by the host.** The host hands every agent's memory to each run in the
+  hidden state key `kaboo_memory`; the run sends each change back as it happens (`kaboo.memory` events), and builds
+  the entry agent fresh from its memory every run. ag-ui-strands' transcript replay is off: history is never rebuilt
+  from the client's messages, and only messages no memory has taken in are read. `kaboo_sessions` keeps only
+  `approvals` and `paused.delegates`; `kaboo_sessions.history`, the paused-messages checkpoint and `WindowOnStart` are
+  gone.
+- **`memory:` replaces `history:` and `context.clear_tool_results:`**, with limits as shares of the model's new
+  `context_window`: compact between runs past `compact_at` (0.7) down to `compact_to` (0.5), never the last
+  `keep_recent_turns` (8), and clear old tool results within a run past `in_turn_clear_at` (0.85). Every agent
+  remembers by default (`memory: true`). A model without `context_window` keeps memory in full. A config that still
+  sets `history:` or `context:` fails, naming the replacement.
+- **Session managers are removed** (`session_manager:` at every level fails, naming the replacement);
+  `load_session` takes no `session_id`; the manifest drops its session-manager entries; example 04 is gone.
+- **`runtime.persist_session_state` is removed**: what an agent waits on is part of its memory.
+- **A new message while a question or approval waits is skipped on the server**, in the same run: open calls are
+  closed as skipped (answers already given kept, a paused delegate's open call too), the results close the chat's
+  cards, and `kaboo.skipped {interruptIds}` names the interrupts.
+- A resume that matches nothing the agent waits on fails with `RESUME_NO_SESSION`.
+- Every agent gets strands' `NullConversationManager` unless its config names one (strands' default trimmed to 40
+  messages).
+- strands-agents 1.69 and ag-ui-strands 1.2.1 or later.
+
+### Feat
+
+- **Stop:** `forwardedProps.kabooCancel` on a request for the thread stops its running agent cleanly
+  (`agent.cancel()`); the run ends as usual, with its memory.
+- Compaction's summarizer tokens count in the run's `RUN_FINISHED.usage`.
+- Memory is written back on every ending (finished, error event, exception); a run that fails keeps what it had.
+
 ## v0.38.0 (2027-01-02)
 
 ### BREAKING CHANGE

@@ -132,8 +132,7 @@ approval. The tool body runs from the top on resume, with the person's edits.
 
 - **The agent** offers them when its `remember` allows, and only when the host
   remembers decisions: the host sends `forwardedProps.kaboo_grants`, and the run
-  publishes its open requests in `kaboo_sessions.approvals` (on by default; see
-  `runtime.persist_session_state`).
+  publishes its open requests in `kaboo_sessions.approvals`.
 - **The host** saves the person's decision and sends the permissions on every
   run as `kaboo_grants: [{tool, subject, scope}]`. A call matching one runs
   without asking. kaboo-runtime does this when given a grant store.
@@ -263,19 +262,18 @@ and
 ## A pause outlives the process that opened it
 
 A pause can last hours, which makes it the thing most likely to be interrupted
-by a deploy. The paused agent's checkpoint, and the place of every delegate it
-left paused, travel on the AG-UI state channel in `kaboo_sessions.paused` and
-are restored onto whichever process runs the next turn, including one that has
-never seen the conversation. A resume therefore works after a restart, on a
-second replica, and when the session is rebuilt per run.
+by a deploy. What the paused agent waits on is saved with its memory, and where
+every delegate it left paused is carried in `kaboo_sessions.paused`; whichever
+process runs the next turn builds the agent fresh from them, including one that
+has never seen the conversation. A resume therefore works after a restart, on a
+second replica, and days later.
 
-Only a resume restores it: a new message supersedes the pause, on a fresh
-process as on a warm one, so a host that replays an older state cannot bring
-back a gate already answered. A run restores it once: when a hook sends the
-agent back for another pass in the same run, the answered gate stays answered
-and its tools don't run again. Nothing to configure; see
-[Chapter 7](../configuration/Chapter_07.md#pending-interrupts-survive-a-restart-without-a-store)
-for the switch that turns it off and why you would.
+A new message instead of an answer skips the pause in the same run (the open
+calls are closed as skipped, answers already given kept, and the host told
+which approvals were skipped). A run restores a gate once: when a hook sends
+the agent back for another pass in the same run, the answered gate stays
+answered and its tools don't run again. Nothing to configure; see
+[Chapter 7](../configuration/Chapter_07.md#a-paused-run-resumes-anywhere).
 
 ## Proven by
 

@@ -58,10 +58,10 @@ def test_overlay_wins_a_name_clash_in_a_unioned_section():
 
 def test_singletons_are_last_wins():
     merged = merge_session_overlay(
-        BASE, {"log_level": "DEBUG", "runtime": {"persist_session_state": False}}
+        BASE, {"log_level": "DEBUG", "runtime": {"allow_invocation_overrides": True}}
     )
     assert merged["log_level"] == "DEBUG"
-    assert merged["runtime"] == {"persist_session_state": False}
+    assert merged["runtime"] == {"allow_invocation_overrides": True}
 
 
 def test_sections_the_overlay_omits_are_inherited():

@@ -267,6 +267,61 @@ see [Chapter 8](../configuration/Chapter_08.md#what-the-model-is-sent). Both
 change only what the model is sent. The chat the client stores and the memory
 the host keeps hold the original calls.
 
+## How memory reaches the agent
+
+This is the contract between a served workflow and its host. [kaboo-runtime](https://github.com/gl-pgege/kaboo-runtime)
+0.13 implements it; another host must implement all of it.
+
+**In:** every run carries every agent's memory in the hidden state key
+`kaboo_memory`, a list with one entry per agent (its memory key):
+
+```json
+{
+  "agentKey": "assistant",
+  "version": 14,
+  "messages": [{"role": "user", "content": [{"text": "set New York's tax rate to 8.25%"}]}],
+  "interruptState": null,
+  "agentState": null,
+  "consumedMessageIds": ["m-41", "a-41"]
+}
+```
+
+`messages` are strands messages in JSON form (bytes base64-encoded as strands
+encodes them); `interruptState` is what the agent waits on (strands'
+`_InterruptState`), `agentState` its `agent.state`. `consumedMessageIds` are the
+client message ids the agent has accounted for: taken in, or produced. The
+run never reads history from the client's `messages`: it builds the entry agent
+fresh from its memory and takes in only the messages whose ids no memory holds
+(the person's message, a background result, answers to its questions). The host
+sends only those. `kaboo_memory` never goes past the adapter, so it isn't echoed
+in a state snapshot.
+
+**Out:** every change is sent as it happens, as a `CUSTOM` event named
+`kaboo.memory` with `{changes: [...]}`, in order, after `RUN_STARTED` and
+before the run's end:
+
+- `{"kind": "append", "agentKey", "messages", "consumedMessageIds"?, "interruptState"?, "agentState"?}`
+  adds messages to the end;
+- `{"kind": "replace", "agentKey", "memory": {"messages", "consumedMessageIds", "interruptState", "agentState"}}`
+  replaces the whole memory (compaction, or a memory changed in the middle).
+
+A key absent from a change leaves that field as it was. The host applies the
+changes in order, each from the version the previous one left, and must end the
+run rather than overwrite a memory another run moved on. It never shows or logs
+them.
+
+**Also out:** `kaboo.skipped {interruptIds}` when a new message skipped what the
+agent waited on (the host records those approvals as skipped), and the
+approvals waiting and where delegates paused under `kaboo_sessions` in the run's
+closing `STATE_DELTA`.
+
+**Stop:** a request to the same endpoint, for the same thread, with
+`forwardedProps.kabooCancel: true` asks the running agent to stop: strands
+closes the calls it hasn't run, the run ends as usual and its last memory
+changes go out. It answers `{"cancelled": true|false}` at once. On AgentCore,
+send it on the run's own session id, so it reaches the process running the
+run; AgentCore never tells an agent its caller left.
+
 ## Run
 
 ```bash

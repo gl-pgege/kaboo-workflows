@@ -147,10 +147,6 @@ agents:
 
 ```yaml
 runtime:
-  persist_session_state: true        # Carry pending interrupts on the AG-UI state
-                                     # channel, so an approval survives a restart
-                                     # (Chapter 7). Disable only when the AG-UI
-                                     # endpoint is exposed straight to a browser.
   allow_invocation_overrides: false  # DEPRECATED — apply forwardedProps.agent_config
                                      # (system_prompt / model_id) per invocation.
                                      # Submit a config instead (Chapter 13).
