@@ -266,18 +266,18 @@ def make_event_queue(
         stream_groups: agent_name → (group, title) mapping for
             hierarchical activity attribution. When an agent is not in this
             dict it uses its own name as the group.
-        history: agent_name → (key, enabled) mapping for client-driven
-            conversation history. Every agent except the chat-owning agent
-            receives a :class:`~kaboo_workflows.hooks.HistoryHook` so its
-            transcript is seeded from and captured back into the request's
-            history exchange. The chat owner is skipped — its transcript is the
-            chat itself, owned by the AG-UI adapter. A delegate orchestration's
-            forked agent is looked up under the orchestration's name and gets a
-            hook only when its history is enabled; the entry orchestration's
-            never does, since its transcript is the chat.
+        history: agent_name → (key, enabled) mapping for each agent's
+            conversation memory (``memory:``). Every agent except the
+            chat-owning agent receives a :class:`~kaboo_workflows.hooks.HistoryHook`
+            so its transcript is seeded from and captured back into the
+            request's memory exchange. The chat owner is skipped — the AG-UI
+            adapter gives its per-thread clone its own hook. A delegate
+            orchestration's forked agent is looked up under the orchestration's
+            name and gets a hook only when its memory is enabled; the entry
+            orchestration's never does, for the same reason.
         history_policies: agent_name → :class:`~kaboo_workflows.hooks.HistoryPolicy`
-            for agents whose written-back history is not kept in full. Looked
-            up the same way as *history*.
+            for agents whose memory is compacted (their model declares a
+            ``context_window``). Looked up the same way as *history*.
         entry_name: The configured name of the entry node.  Stored on the
             EventQueue and used as ``agent_name`` on SESSION_START /
             SESSION_END events.
@@ -329,8 +329,8 @@ def make_event_queue(
         setattr(agent, "_kaboo_event_publisher", pub)
         logger.debug("agent=<%s>, stream_group=<%s> | wired EventPublisher", name, sg)
 
-        # Client-driven history for every agent except the chat owner, whose
-        # transcript is the chat itself (owned by the AG-UI adapter). For a
+        # Memory for every agent except the chat owner, whose per-thread clone
+        # gets its hook from the AG-UI adapter. For a
         # delegate entry the chat owner is the manager's blueprint agent, which
         # differs from the orchestration's entry_name.
         if name != history_skip:

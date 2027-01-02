@@ -40,7 +40,7 @@
 - [Deep nested delegation (3+ levels)](https://github.com/gl-pgege/kaboo-workflows/blob/main/docs/workflows/deep-nesting.md)
 - [Errors & rejection](https://github.com/gl-pgege/kaboo-workflows/blob/main/docs/workflows/errors-and-rejection.md)
 - [Human-in-the-loop](https://github.com/gl-pgege/kaboo-workflows/blob/main/docs/workflows/human-in-the-loop.md)
-- [Multi-turn history](https://github.com/gl-pgege/kaboo-workflows/blob/main/docs/workflows/multi-turn-history.md)
+- [Memory](https://github.com/gl-pgege/kaboo-workflows/blob/main/docs/workflows/memory.md)
 - [Parallel (top-level + nested)](https://github.com/gl-pgege/kaboo-workflows/blob/main/docs/workflows/parallel.md)
 - [Swarm + graph combined](https://github.com/gl-pgege/kaboo-workflows/blob/main/docs/workflows/swarm-and-graph.md)
 

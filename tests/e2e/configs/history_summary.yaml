@@ -1,5 +1,7 @@
-# A masked memory with a summary backstop. Once the written-back memory passes
-# summarize_over, its oldest calls fold into one summary written by `summarizer`.
+# A compacted memory with a summary. Once the memory passes compact_at (600 of
+# the model's 1000 tokens) it is masked, and while the masked memory is still over
+# compact_to (300 tokens) its oldest calls fold into one summary written by
+# `summarizer`.
 x-model: &m kaboo_workflows.testing:ScriptedModel
 
 models:
@@ -20,14 +22,17 @@ agents:
         final_text: "Coordinator done."
   analyst:
     stream: {title: "Analysis"}
-    history:
+    memory:
       group: sql
-      keep: masked
-      summarize_over: 300
+      compact_at: 0.6
+      compact_to: 0.3
+      keep_recent_turns: 1
+      in_turn_clear_at: 1.0
       summarize_model: summarizer
     model:
       provider: *m
       model_id: scripted
+      context_window: 1000
       params: {final_text: "By region it is ready."}
 
 orchestrations:

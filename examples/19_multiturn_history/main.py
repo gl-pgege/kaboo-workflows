@@ -1,10 +1,11 @@
-"""19_multiturn_history — Client-driven sub-agent memory.
+"""19_multiturn_history — Sub-agent memory sized from the model's context window.
 
-assistant_team(delegate): coordinator -> memo(history: true). The `memo`
-sub-agent's transcript round-trips via state.kaboo_history across turns.
+assistant_team(delegate): coordinator -> memo(memory: {...}). The `memo`
+sub-agent remembers across turns, and its memory is compacted once it passes
+`compact_at` of its model's `context_window`.
 
-The full round-trip (feeding a captured transcript back in) is a client concern,
-best seen through the AG-UI server + kaboo-runtime persistence:
+The host keeps each agent's memory between runs; the full round-trip is best
+seen through the AG-UI server with kaboo-runtime:
 
     uv run kaboo-serve examples/19_multiturn_history/config.yaml
 
@@ -27,7 +28,7 @@ def main() -> None:
     entry = resolved.entry
     print(f"\n{52 * '-'}")
     print(f"Try: {STARTER}\n")
-    print("coordinator -> memo (remembers across turns via history)")
+    print("coordinator -> memo (remembers across turns)")
     print("Type a message and press Enter. Empty line to exit.\n")
     try:
         while True:

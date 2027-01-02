@@ -859,7 +859,7 @@ def _build_session(
 
 
 def entry_memory(app_config: AppConfig | None, resolved: ResolvedConfig, entry_name: str) -> tuple[str, HistoryPolicy | None]:
-    """The entry agent's memory key (its ``history.group``, or its name) and how its memory is compacted."""
+    """The entry agent's memory key (its ``memory.group``, or its name) and how its memory is compacted."""
     history = _resolve_history(app_config)
     policies = _resolve_history_policies(app_config, resolved.models)
     return history.get(entry_name, (entry_name, True))[0], policies.get(entry_name)

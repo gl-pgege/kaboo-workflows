@@ -30,6 +30,30 @@ def _reject_session_manager(data: Any) -> Any:
     return data
 
 
+MEMORY_KEYS_REMOVED = {
+    "history": (
+        "history: was replaced in 0.39 by memory:, whose limits are shares of the "
+        "model's context_window (memory: true|false, or a mapping of enabled, group, "
+        "compact_at, compact_to, keep_recent_turns, in_turn_clear_at, summarize_model, "
+        "keep_tools, min_chars). See docs/upgrading.md#039"
+    ),
+    "context": (
+        "context: was removed in 0.39: clear_tool_results is now memory.in_turn_clear_at, "
+        "a share of the model's context_window, with memory.min_chars and "
+        "memory.keep_tools. See docs/upgrading.md#039"
+    ),
+}
+
+
+def _reject_old_memory_keys(data: Any, *keys: str) -> Any:
+    """Fail a config that still sets ``history:`` or ``context:``, naming what replaced it."""
+    if isinstance(data, dict):
+        for key in keys:
+            if key in data:
+                raise ValueError(MEMORY_KEYS_REMOVED[key])
+    return data
+
+
 class BedrockRetriesDef(BaseModel):
     """botocore retry settings for a Bedrock model's client."""
 
@@ -74,6 +98,12 @@ class ModelDef(BaseModel):
     provider: str
     model_id: str
     params: dict[str, Any] = Field(default_factory=dict)
+    context_window: int | None = Field(default=None, gt=0)
+    """The model's input window, in tokens.
+
+    Every ``memory:`` limit of an agent on this model is a share of it. Without
+    it, such an agent's memory is kept in full and nothing is ever cleared.
+    """
     thinking: ThinkingDef | bool | None = None
     """Whether the model thinks before it answers, for every agent that uses it.
 
@@ -308,90 +338,57 @@ class StreamDef(BaseModel):
     title: str | None = None
 
 
-class HistoryDef(BaseModel):
-    """Per-agent conversation history configuration.
+class MemoryDef(BaseModel):
+    """What an agent remembers across the turns of a conversation (``memory:`` on an agent).
 
-    History is client-driven and stateless on the server: an agent's
-    transcript travels in the AG-UI ``state`` blob (``state.kaboo_sessions``),
-    keyed per agent, and is seeded/captured around each invocation.
+    The host (kaboo-runtime) keeps each agent's memory and hands it to every run.
+    Every limit is a share of the context window of the agent's model
+    (``context_window`` on the model); a model without one keeps the memory in
+    full and never clears anything. Tokens are estimated at four characters each.
 
-    - ``enabled`` — whether this agent remembers across turns of the same
-      conversation. When false the agent runs fresh each turn.
-    - ``group`` — optional shared-transcript bucket. Agents that declare the
-      same ``group`` share one history key, so they read/write a single
-      transcript (e.g. ``researcher`` + ``fact_checker`` sharing context).
-      When omitted, the agent's stable dot-path is used as its key.
-    - ``keep`` — ``"full"`` writes the transcript back as captured.
-      ``"masked"`` writes back a copy in which every finished call keeps its
-      brief, its text, its tool calls and its final report, drops reasoning
-      and the ``structuredContent`` strands keeps beside an MCP tool's result,
-      and has each tool result replaced by a ``Result cleared (…)`` placeholder
-      unless the result is shorter than the agent's
-      ``context.clear_tool_results.min_chars`` (1500 without one), its tool is
-      in that block's ``keep_tools``, or it is a delegate's report. A call
-      paused on an interrupt is written back whole. Only the written-back copy
-      is masked: a second call in the same run still sees everything. A
-      transcript stored in full is masked when the agent loads it.
-    - ``summarize_over`` — with ``keep: masked``, a token estimate (four
-      characters a token) the written-back memory may not exceed. Past it, the
-      oldest calls are summarised by ``summarize_model`` into one leading pair,
-      keeping the newest calls that fit. Blocks of a report that open with a
-      ``To remember`` heading or line are copied into the summary verbatim. If
-      summarising fails, the masked memory is written back as it is.
-    - ``summarize_model`` — the name of a model under ``models:``; required with
-      ``summarize_over``.
+    - ``enabled`` — whether the agent remembers at all. When false it runs fresh
+      every turn.
+    - ``group`` — a shared bucket: agents naming the same group read and write
+      one memory. Without it, the agent's stable dot-path is its key.
+    - ``compact_at`` — between runs, once the memory passes this share of the
+      window it is compacted: every finished turn but the newest
+      ``keep_recent_turns`` is masked (reasoning dropped, each tool result
+      replaced by a ``Result cleared (…)`` placeholder).
+    - ``compact_to`` — with a ``summarize_model``, a masked memory still over this
+      share has its oldest turns summarised into one leading pair, keeping the
+      newest turns that fit, never fewer than ``keep_recent_turns``.
+    - ``keep_recent_turns`` — the newest turns, never masked or summarised.
+    - ``in_turn_clear_at`` — within a run, once what the model is sent passes
+      this share, tool results older than the last three model turns are cleared
+      from the copy sent (three at a time, so a prompt cache keeps applying).
+    - ``summarize_model`` — a model under ``models:`` that writes the summary;
+      without one, compaction only masks.
+    - ``keep_tools`` — tools whose results are never cleared or masked. A
+      delegate's report never is either.
+    - ``min_chars`` — results shorter than this are never cleared or masked.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     enabled: bool = True
     group: str | None = None
-    keep: Literal["full", "masked"] = "full"
-    summarize_over: int | None = Field(default=None, gt=0)
+    compact_at: float = Field(default=0.7, gt=0, le=1)
+    compact_to: float = Field(default=0.5, gt=0, le=1)
+    keep_recent_turns: int = Field(default=8, ge=1)
+    in_turn_clear_at: float = Field(default=0.85, gt=0, le=1)
     summarize_model: str | None = None
+    keep_tools: list[str] = Field(default_factory=list)
+    min_chars: int = Field(default=1500, ge=0)
 
     @model_validator(mode="after")
-    def _validate_summary(self) -> HistoryDef:
-        """Require ``keep: masked`` and a ``summarize_model`` for ``summarize_over``."""
-        if self.summarize_over is None:
-            return self
-        if self.keep != "masked":
-            raise ValueError("history.summarize_over needs keep: masked.")
-        if self.summarize_model is None:
+    def _validate_shares(self) -> MemoryDef:
+        """Require ``compact_to`` below ``compact_at``."""
+        if self.compact_to >= self.compact_at:
             raise ValueError(
-                "history.summarize_over needs summarize_model, the name of a model under models:."
+                f"memory.compact_to ({self.compact_to}) must be below "
+                f"memory.compact_at ({self.compact_at})."
             )
         return self
-
-
-class ClearToolResultsDef(BaseModel):
-    """Clear old tool results from what an agent's model is sent.
-
-    Before each model call, once the estimated input (system prompt plus
-    messages, at four characters a token) exceeds ``trigger`` tokens, every tool
-    result outside the last ``keep_last`` turns is replaced by ``Result cleared
-    (<tool>[, <id>=<value>…]): call it again to see it.``, carrying up to ten
-    ids found in the result. A turn is every result of one model response, so
-    parallel calls stay or go together and the newest turn, not yet read, is
-    always sent whole. Results under ``min_chars`` characters, results of tools
-    in ``keep_tools`` and results of delegates are never cleared, and the calls
-    themselves always stay. Only the copy sent to the model changes.
-
-    Turns clear ``step`` at a time (``keep_last`` when unset), so the messages a
-    prompt cache covers change once every ``step`` turns rather than on every
-    call: between clearings the kept turns grow from ``keep_last`` to
-    ``keep_last + step - 1``.
-    """
-
-    trigger: int = Field(gt=0)
-    keep_last: int = Field(default=3, ge=1)
-    step: int | None = Field(default=None, ge=1)
-    min_chars: int = Field(default=1500, ge=0)
-    keep_tools: list[str] = Field(default_factory=list)
-
-
-class ContextDef(BaseModel):
-    """What an agent's model is sent on each call (``context:`` on an agent)."""
-
-    clear_tool_results: ClearToolResultsDef | None = None
 
 
 class AttachmentsDef(BaseModel):
@@ -589,8 +586,9 @@ class AgentDef(BaseModel):
     conversation_manager: ConversationManagerDef | None = None
     stream: StreamDef | None = None
     interrupt: InterruptDef | None = None
-    history: HistoryDef | bool | None = None
-    context: ContextDef | None = None
+    memory: MemoryDef | bool | None = None
+    """What the agent remembers across turns (see :class:`MemoryDef`). Unset, the
+    global ``memory:`` decides whether it remembers, with the default limits."""
     attachments: AgentAttachmentsDef | str | bool | None = None
     output_schema: str | None = None
 
@@ -599,13 +597,18 @@ class AgentDef(BaseModel):
     def _no_session_manager(cls, data: Any) -> Any:
         return _reject_session_manager(data)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _no_old_memory_keys(cls, data: Any) -> Any:
+        return _reject_old_memory_keys(data, "history", "context")
+
     @model_validator(mode="after")
-    def _normalize_history(self) -> AgentDef:
-        """Normalize ``history: true|false`` shorthand to a full HistoryDef."""
-        if self.history is True:
-            self.history = HistoryDef()
-        elif self.history is False:
-            self.history = HistoryDef(enabled=False)
+    def _normalize_memory(self) -> AgentDef:
+        """Normalize ``memory: true|false`` shorthand to a full MemoryDef."""
+        if self.memory is True:
+            self.memory = MemoryDef()
+        elif self.memory is False:
+            self.memory = MemoryDef(enabled=False)
         return self
 
     @model_validator(mode="after")
@@ -856,12 +859,11 @@ class AppConfig(BaseModel):
     state_effects: list[StateEffectDef] = Field(default_factory=list)
     orchestrations: dict[str, OrchestrationDef] = Field(default_factory=dict)
     entry: str
-    history: bool = False
-    """Global default for per-agent ``history:``.
+    memory: bool = True
+    """Whether an agent that does not set its own ``memory:`` remembers.
 
-    Applies to any agent that does not set its own ``history:``. Defaults to
-    ``False`` so sub-agents are stateless per run unless opted in. The entry
-    agent is unaffected — its transcript is always the CopilotKit chat.
+    Every agent remembers by default; ``false`` makes agents without their own
+    ``memory:`` run fresh every turn. The entry agent always remembers.
     """
     attachments: AttachmentsDef = Field(default_factory=AttachmentsDef)
     """Global reference/attachment policy (manifest + optional resolver tool)."""
@@ -883,6 +885,11 @@ class AppConfig(BaseModel):
     @classmethod
     def _no_session_manager(cls, data: Any) -> Any:
         return _reject_session_manager(data)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_old_memory_keys(cls, data: Any) -> Any:
+        return _reject_old_memory_keys(data, "history")
 
     @model_validator(mode="after")
     def _validate_entry_ref(self) -> AppConfig:

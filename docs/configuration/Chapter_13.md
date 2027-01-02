@@ -25,7 +25,7 @@ resolved = load(["base.yaml", "agents.yaml", "mcp.yaml"])
 **Singleton fields** use last-wins semantics:
 
 Everything that is not one of those five collections is a singleton, so the rule
-is simpler than a list: `entry`, `history`, `attachments`,
+is simpler than a list: `entry`, `memory`, `attachments`,
 `runtime`, `telemetry`, `log_level` and `version` all take the last file's
 value.
 
@@ -109,7 +109,7 @@ A server whose runs bring their own workflow needs the opposite — **substituti
 |---------|------------------|-----------------|
 | `agents`, `orchestrations` | merged; duplicate name is an error | **replaced** wholesale by the overlay |
 | `models`, `mcp_clients` | merged; duplicate name is an error | **unioned**, and the overlay wins a name clash |
-| `entry`, `runtime`, `attachments`, `telemetry`, `history`, `log_level` | last-wins | last-wins from the overlay |
+| `entry`, `runtime`, `attachments`, `telemetry`, `memory`, `log_level` | last-wins | last-wins from the overlay |
 | `mcp_servers` | merged | **rejected** in an overlay |
 
 Only `agents` and `orchestrations` are genuinely replaced. `entry` is last-wins

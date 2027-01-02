@@ -228,11 +228,6 @@ async def test_a_screenshot_alone_does_not_push_the_hook_past_its_trigger() -> N
     assert _results(model.calls[-1]) == [BIG] * 4
 
 
-def test_keep_last_below_one_is_rejected() -> None:
-    with pytest.raises(ValueError, match="keep_last"):
-        agent_def(model="m", context={"clear_tool_results": {"trigger": 100, "keep_last": 0}})
-
-
 def test_results_shorter_than_min_chars_are_never_cleared() -> None:
     messages = _transcript(("athena___run_query", "3 rows"), ("athena___run_query", BIG))
 
@@ -353,16 +348,35 @@ async def test_the_hook_never_clears_a_delegates_result() -> None:
     assert _results(model.calls[-1]) == [BIG] * 4
 
 
-async def test_context_clear_tool_results_reaches_the_built_agent() -> None:
-    model = ScriptedModel(final_text="done")
+async def test_memory_in_turn_clear_at_reaches_the_built_agent() -> None:
+    # A share of the model's context window: half of 200 tokens. The last three
+    # turns always stay, and turns clear three at a time.
     definition = agent_def(
-        model="m",
+        model={
+            "provider": "kaboo_workflows.testing:ScriptedModel",
+            "model_id": "scripted",
+            "context_window": 200,
+            "params": {"final_text": "done"},
+        },
         tools=["tests.fakes.gated_tools:submit_report"],
-        context={"clear_tool_results": {"trigger": 100, "keep_last": 1}},
+        memory={"in_turn_clear_at": 0.5},
     )
-    agent = build_agent_from_def("analyst", definition, models={"m": model}, mcp_clients={})
-    agent.messages = _transcript(*[("submit_report", BIG)] * 3)
+    agent = build_agent_from_def("analyst", definition, models={}, mcp_clients={})
+    model = agent.model
+    assert isinstance(model, ScriptedModel)
+    agent.messages = _transcript(*[("submit_report", BIG)] * 7)
 
     await agent.invoke_async("next")
 
-    assert _results(model.calls[-1]) == [_placeholder("submit_report")] * 2 + [BIG]
+    assert _results(model.calls[-1]) == [_placeholder("submit_report")] * 3 + [BIG] * 4
+
+
+async def test_without_a_context_window_the_built_agent_clears_nothing() -> None:
+    model = ScriptedModel(final_text="done")
+    definition = agent_def(model="m", tools=["tests.fakes.gated_tools:submit_report"])
+    agent = build_agent_from_def("analyst", definition, models={"m": model}, mcp_clients={})
+    agent.messages = _transcript(*[("submit_report", BIG)] * 7)
+
+    await agent.invoke_async("next")
+
+    assert _results(model.calls[-1]) == [BIG] * 7

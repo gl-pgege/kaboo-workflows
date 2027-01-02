@@ -12,8 +12,11 @@ upgraded — see
 
 ## 0.39
 
-0.39 removes session managers. **Breaking** for configs that set
-`session_manager:` and for code that passes `session_id=` to `load_session`.
+0.39 removes session managers and replaces `history:` and
+`context.clear_tool_results:` with one `memory:` block sized from the model's
+context window. **Breaking** for configs that set `session_manager:`,
+`history:` or `context:`, for code that passes `session_id=` to `load_session`,
+and for workflows whose sub-agents relied on forgetting by default.
 
 ### `session_manager:` is gone
 
@@ -60,6 +63,94 @@ The id only named a session manager's store, so the argument is removed:
 -resolved = load_session(app_config, infra, session_id=thread_id)
 +resolved = load_session(app_config, infra)
 ```
+
+### `history:` and `context:` become `memory:` and `context_window`
+
+**Who:** configs with `history:` at the top level or on an agent, or
+`context:` (`clear_tool_results`) on an agent; code that builds `HistoryPolicy`.
+
+What an agent remembers, how its memory is compacted between runs and when old
+tool results are cleared within a run are now one `memory:` block per agent.
+Its limits are shares of the model's input window, which the model declares as
+`context_window`, instead of token counts set per agent. A config that still
+sets `history:` or `context:` fails validation, naming the replacement:
+
+```
+history: was replaced in 0.39 by memory:, whose limits are shares of the
+model's context_window (...). See docs/upgrading.md#039
+context: was removed in 0.39: clear_tool_results is now memory.in_turn_clear_at,
+a share of the model's context_window, with memory.min_chars and memory.keep_tools.
+```
+
+Before:
+
+```yaml
+history: true
+
+models:
+  sonnet: {provider: bedrock, model_id: us.anthropic.claude-sonnet-4-5-20250929-v1:0}
+  haiku: {provider: bedrock, model_id: us.anthropic.claude-haiku-4-5-20251001-v1:0}
+
+agents:
+  sql_analyst:
+    model: sonnet
+    history:
+      group: sql
+      keep: masked
+      summarize_over: 40000
+      summarize_model: haiku
+    context:
+      clear_tool_results:
+        trigger: 60000
+        keep_last: 3
+        min_chars: 1500
+        keep_tools: [warehouse___get_schema]
+```
+
+After:
+
+```yaml
+models:
+  sonnet:
+    provider: bedrock
+    model_id: us.anthropic.claude-sonnet-4-5-20250929-v1:0
+    context_window: 200000
+  haiku: {provider: bedrock, model_id: us.anthropic.claude-haiku-4-5-20251001-v1:0}
+
+agents:
+  sql_analyst:
+    model: sonnet
+    memory:
+      group: sql
+      compact_at: 0.3             # compact past 60,000 tokens...
+      compact_to: 0.2             # ...summarising down to 40,000
+      keep_recent_turns: 8
+      in_turn_clear_at: 0.3       # was clear_tool_results.trigger: 60000
+      summarize_model: haiku
+      min_chars: 1500
+      keep_tools: [warehouse___get_schema]
+```
+
+| Before | After |
+|--------|-------|
+| root `history: false` (the default) | root `memory: true` is the default: every agent remembers. Set `memory: false` at the root, or on an agent, for the old behaviour. |
+| `history: true` or `false`, `history.enabled`, `history.group` | `memory: true` or `false`, `memory.enabled`, `memory.group` |
+| `history.keep: masked` | Masking happens once the memory passes `memory.compact_at` (0.7) of the window, and spares the newest `keep_recent_turns` (8) turns. `keep: full` is what a model without `context_window` does. |
+| `history.summarize_over: N` | `memory.compact_to`, the share a masked memory is summarised down to; the newest turns that fit it are kept, never fewer than `keep_recent_turns`. |
+| `history.summarize_model` | `memory.summarize_model` |
+| `context.clear_tool_results.trigger: N` | `memory.in_turn_clear_at`, a share of the window (0.85) |
+| `clear_tool_results.keep_last`, `step` | Fixed: the last three turns stay, and turns clear three at a time. |
+| `clear_tool_results.min_chars`, `keep_tools` | `memory.min_chars`, `memory.keep_tools`, which now spare results from masking as well |
+
+**A model without `context_window` keeps memory in full and clears nothing.**
+Add `context_window` to each model whose agents should be compacted. To mask
+sooner than a `keep: masked` agent did by default, lower `compact_at` and
+`keep_recent_turns` (at least 1: the newest turn always stays whole).
+
+`HistoryPolicy` (for code that builds a `HistoryHook` itself) now takes
+`compact_at_tokens`, `compact_to_tokens`, `keep_recent_turns`, `min_chars`,
+`keep_tools` and `summarizer`; `keep` and `summarize_over` are gone. With them
+go `HistoryDef`, `ClearToolResultsDef` and `ContextDef`.
 
 ## 0.38
 

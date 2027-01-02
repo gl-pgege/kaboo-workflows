@@ -16,7 +16,7 @@ def validate_references(config: AppConfig) -> None:
     """Validate that all cross-references in the config are resolvable.
 
     Checks:
-    - Agent model references (``model``, ``history.summarize_model``) exist in
+    - Agent model references (``model``, ``memory.summarize_model``) exist in
       config.models
     - An agent's ``thinking`` has a Bedrock model to apply to
     - Agent MCP client references exist in config.mcp_clients
@@ -41,11 +41,10 @@ def validate_references(config: AppConfig) -> None:
                 f"Available models: {list(config.models)}"
             )
         _validate_agent_thinking(agent_name, agent_def, config)
-        history = agent_def.history
-        summarize_model = getattr(history, "summarize_model", None)
+        summarize_model = getattr(agent_def.memory, "summarize_model", None)
         if summarize_model is not None and summarize_model not in config.models:
             raise UnresolvedReferenceError(
-                f"Agent '{agent_name}' summarizes its history with model "
+                f"Agent '{agent_name}' summarizes its memory with model "
                 f"'{summarize_model}' which is not defined.\n"
                 f"Available models: {list(config.models)}"
             )

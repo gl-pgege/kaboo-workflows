@@ -1,6 +1,7 @@
-# A sub-agent that keeps a masked history. Once a call has finished, its tool
-# results are written back as placeholders; a call paused on a question is
-# written back whole, because it has not finished.
+# A sub-agent whose memory is compacted. Its model's context window is tiny, so
+# any memory with a tool result passes compact_at; once a run finishes, every
+# call but the newest (keep_recent_turns: 1) has its tool results masked as
+# placeholders. A run paused on a question is never compacted.
 x-model: &m kaboo_workflows.testing:ScriptedModel
 
 agents:
@@ -15,12 +16,18 @@ agents:
         final_text: "Coordinator done."
   analyst:
     stream: {title: "Analysis"}
-    history: {group: sql, keep: masked}
+    memory:
+      group: sql
+      compact_at: 0.2
+      compact_to: 0.1
+      keep_recent_turns: 1
+      in_turn_clear_at: 1.0
     interrupt: {tools: [submit_report]}
     tools: ["tests.fakes.data_tools:run_query", "tests.fakes.gated_tools:submit_report"]
     model:
       provider: *m
       model_id: scripted
+      context_window: 1000
       params:
         script:
           - {tool: run_query, input: "select region, revenue from sales"}

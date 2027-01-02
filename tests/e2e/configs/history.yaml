@@ -1,6 +1,6 @@
-# Delegate whose sub-agent remembers across turns via client-driven history.
-# `memo` has history enabled, so its transcript is seeded from
-# state.kaboo_sessions and written back at the end of each run.
+# Delegate whose sub-agent remembers across turns. `memo` has memory enabled,
+# so its transcript is seeded from the memory the run is handed and sent back
+# as it changes.
 x-model: &m kaboo_workflows.testing:ScriptedModel
 
 agents:
@@ -15,7 +15,7 @@ agents:
         final_text: "Coordinator done."
   memo:
     stream: {title: "Memo"}
-    history: true
+    memory: true
     model:
       provider: *m
       model_id: scripted

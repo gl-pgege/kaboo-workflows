@@ -18,14 +18,15 @@ are, Bedrock rejects both.
 
 On every call it also turns a ``toolUse`` for a tool the agent does not have into a
 text note. Such calls reach an agent through a transcript it did not write: the
-chat, when the workflow changed between turns, or a ``history.group`` shared
+chat, when the workflow changed between turns, or a ``memory.group`` shared
 with another agent. A model shown a call it cannot make tends to make it anyway.
 Only what the agent inherited is rewritten: the messages it held at the first
 model call of the invocation. A call it makes itself, even to a tool name it got
 wrong, reaches its model as the call and its error.
 
 With a ``clear_trigger`` it also clears old tool results once the estimated
-input grows past it (``context.clear_tool_results`` on an agent).
+input grows past it (an agent's ``memory.in_turn_clear_at`` share of its model's
+``context_window``).
 
 With ``views`` (``views`` on an agent) it shows the agent working views: what a
 service holds that the agent is working on, such as its dashboards. Each view's

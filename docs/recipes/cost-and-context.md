@@ -23,8 +23,8 @@ models:
 
 Three of Bedrock's four cache points: a tool loop re-reads its system prompt,
 tools and earlier turns from the cache instead of paying for them again on
-every call. Loaded history keeps a cache point of its own
-([Multi-turn history](../workflows/multi-turn-history.md#loaded-memory-is-cached-on-bedrock)).
+every call. Loaded memory keeps a cache point of its own
+([Memory](../workflows/memory.md#loaded-memory-is-cached-on-bedrock)).
 Anything that rewrites the start of the prompt on every call — a timestamp at
 the top of a system prompt, say — defeats the cache; append such lines at the
 end instead.
@@ -49,23 +49,32 @@ mechanical work against clear instructions rarely gain from it; the agent that
 plans and judges does. Adaptive thinking needs a model that supports it — a
 config written for Sonnet 5 sent to an older model fails at the provider.
 
-## 3. Clear old tool results
+## 3. Give every model its context window
 
 ```yaml
+models:
+  default:
+    provider: bedrock
+    model_id: us.anthropic.claude-sonnet-5
+    context_window: 200000
+
 agents:
   sql_analyst:
-    context:
-      clear_tool_results:
-        trigger: 60000
-        keep_last: 3
-        keep_tools: [sql___get_schema]
+    model: default
+    memory:
+      in_turn_clear_at: 0.3        # clear old results past 60,000 tokens
+      keep_tools: [sql___get_schema]
 ```
 
-Query results are the bulk of a long analysis, and an agent rarely needs the
-ninth-from-last one verbatim. Past the trigger, older results are replaced by a
-line naming the tool and the ids in the result, so the agent can fetch again
-what it actually needs ([Chapter 8](../configuration/Chapter_08.md#clearing-old-tool-results)).
-Keep reference results such as a schema.
+Every memory limit is a share of `context_window`; without it an agent keeps
+everything and clears nothing. Query results are the bulk of a long analysis,
+and an agent rarely needs the ninth-from-last one verbatim. Within a run, once
+what the model is sent passes `in_turn_clear_at` (85% by default), older results
+are replaced by a line naming the tool and the ids in the result, so the agent
+can fetch again what it actually needs
+([Chapter 8](../configuration/Chapter_08.md#clearing-old-tool-results)). Keep
+reference results such as a schema. Clearing sooner than the default costs a
+little cache but saves every call after it.
 
 ## 4. Bound what carries across turns
 
@@ -75,23 +84,24 @@ agents:
     conversation_manager:
       type: strands.agent:SlidingWindowConversationManager
       params: {window_size: 80}
-    history:
+    memory:
       group: orchestrator
   sql_analyst:
-    history:
+    memory:
       group: sql
-      keep: masked
-      summarize_over: 40000
+      compact_at: 0.4
+      compact_to: 0.2
+      keep_recent_turns: 4
       summarize_model: utility
 ```
 
-A sliding window bounds what an agent keeps within a run. History bounds what
-it carries into the next turn: masked history writes back each finished tool
-result as a one-line pointer the agent can call again, and `summarize_over`
-has a cheap model condense the oldest calls once the masked memory still grows
-too large
-([Multi-turn history](../workflows/multi-turn-history.md#keeping-a-masked-memory)).
-Agents that share a history `group` share one memory — useful when two agents
+A sliding window bounds what an agent keeps within a run. `memory:` bounds what
+it carries into the next turn: once its memory passes `compact_at` of the window,
+every turn but the newest `keep_recent_turns` has its tool results replaced by
+one-line pointers the agent can call again, and `summarize_model` has a cheap
+model condense the oldest turns until the memory fits `compact_to`
+([Memory](../workflows/memory.md#compaction-between-runs)).
+Agents that share a memory `group` share one memory — useful when two agents
 take turns as the same voice.
 
 ## 5. Keep toolboxes small

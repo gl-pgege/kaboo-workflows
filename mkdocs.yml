@@ -86,7 +86,7 @@ nav:
       - Swarm + graph: workflows/swarm-and-graph.md
       - Parallel: workflows/parallel.md
       - Human-in-the-loop: workflows/human-in-the-loop.md
-      - Multi-turn history: workflows/multi-turn-history.md
+      - Memory: workflows/memory.md
       - Errors & rejection: workflows/errors-and-rejection.md
   - Recipes:
       - Overview: recipes/index.md

@@ -14,7 +14,7 @@ agents: {}            # Named agent definitions (required: at least one)
 orchestrations: {}    # Named orchestration definitions
 mcp_servers: {}       # Named MCP server definitions
 mcp_clients: {}       # Named MCP client connections
-history: false        # Default for per-agent history when an agent omits history:
+memory: true          # Whether agents without their own memory: remember
 attachments: {}       # Global reference/attachment policy (AttachmentsDef)
 runtime: {}           # Runtime behavior toggles (RuntimeDef)
 telemetry: {}         # OpenTelemetry export (TelemetryDef), off by default
@@ -35,6 +35,9 @@ models:
     params: {}        # Provider-specific kwargs. For bedrock, client_config:
                       # {read_timeout, connect_timeout, retries: {max_attempts, mode}}
                       # sets the boto client (Chapter 2)
+    context_window: null  # The model's input window in tokens; every memory:
+                          # limit is a share of it. Without it, memory is kept
+                          # in full and nothing is cleared
     thinking: null    # bedrock only: false | true | {effort, display}, the
                       # default for every agent on this model (Chapter 2)
 ```
@@ -60,9 +63,8 @@ agents:
                                    # labelled in the event stream (Chapter 15)
     interrupt: null                # InterruptDef (below), or true for the defaults:
                                    # {tools: [], ask_user: true}
-    history: null                  # true/false, or a HistoryDef (below); falls back
-                                   # to the root history: default
-    context: null                  # ContextDef (below): what the model is sent
+    memory: null                   # true/false, or a MemoryDef (below); unset, the
+                                   # root memory: decides, with the default limits
     attachments: null              # none | reference | inline | bool | {enabled, inline}
     output_schema: null            # Import path to a Pydantic model the agent must
                                    # return (module.path:Model)
@@ -94,36 +96,28 @@ Scopes wider than `once` are offered only when the host remembers decisions
 [Tools that enforce their own approvals](../workflows/human-in-the-loop.md#tools-that-enforce-their-own-approvals)
 for `tool_approvals`.
 
-## HistoryDef
+## MemoryDef
 
 ```yaml
 agents:
   name:
-    history:
+    memory:                        # Shares are of the model's context_window
       enabled: true                # Remember across turns of the conversation
-      group: null                  # Shared transcript bucket (default: the agent's path)
-      keep: full                   # full | masked — masked writes back each finished
-                                   # call without its tool results or reasoning
-      summarize_over: null         # Tokens; with keep: masked, summarise the oldest
-                                   # calls once the written-back memory passes this
-      summarize_model: null        # A name under models:; required with summarize_over
+      group: null                  # Shared memory bucket (default: the agent's path)
+      compact_at: 0.7              # Between runs, compact once memory passes this share
+      compact_to: 0.5              # ...summarising down to this share (with summarize_model)
+      keep_recent_turns: 8         # Newest turns, never masked or summarised (>= 1)
+      in_turn_clear_at: 0.85       # Within a run, clear old tool results from what the
+                                   # model is sent past this share (Chapter 8)
+      summarize_model: null        # A name under models:; without it compaction only masks
+      keep_tools: []               # Tools whose results are never cleared or masked
+      min_chars: 1500              # Shorter results are never cleared or masked
 ```
 
-A delegate orchestration's forked agent remembers exactly as its `entry_name`
-agent's `history:` says. See [Multi-turn history](../workflows/multi-turn-history.md).
-
-## ContextDef
-
-```yaml
-agents:
-  name:
-    context:
-      clear_tool_results:          # Off when absent (Chapter 8)
-        trigger: 60000             # Required: estimated input tokens
-        keep_last: 3               # Most recent turns whose results always stay (>= 1)
-        min_chars: 1500            # Shorter results always stay
-        keep_tools: []             # Tools whose results always stay
-```
+`0 < compact_to < compact_at <= 1` and `0 < in_turn_clear_at <= 1`. A model
+without `context_window` keeps memory in full and clears nothing. A delegate
+orchestration's forked agent remembers exactly as its `entry_name` agent's
+`memory:` says. See [Memory](../workflows/memory.md).
 
 ## AttachmentsDef
 

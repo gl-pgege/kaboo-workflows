@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Literal
 
 from strands.models import Model
@@ -119,3 +120,13 @@ def with_thinking(model: Model, thinking: bool | ThinkingDef) -> Model:
         variants[key] = resolve_model(model_def, thinking)
         logger.info("model=<%s>, thinking=<%s> | resolved model variant", model_def.model_id, key)
     return variants[key]
+
+
+def context_window_of(model: str | ModelDef | None, models: Mapping[str, Model]) -> int | None:
+    """The ``context_window`` of an agent's model: a name under *models*, or an inline ModelDef.
+
+    ``None`` when the agent has no model, or its model does not declare one.
+    """
+    model_def = getattr(models.get(model), _MODEL_DEF_ATTR, None) if isinstance(model, str) else model
+    window = getattr(model_def, "context_window", None)
+    return window if isinstance(window, int) else None

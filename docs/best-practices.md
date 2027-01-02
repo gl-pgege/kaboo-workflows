@@ -78,9 +78,9 @@ behind it. The [recipes](recipes/index.md) show them in full.
   Bedrock's four cache points pay for themselves on the first tool loop.
 - **Think where it pays.** Thinking on the agent that plans and judges, off for
   the ones executing clear instructions.
-- **Do not resend what the agent no longer needs.** Clear old tool results
-  within a run and mask them in history between runs
-  ([Cost and context control](recipes/cost-and-context.md)).
+- **Do not resend what the agent no longer needs.** Give each model its
+  `context_window`, so old tool results are cleared within a run and masked in
+  memory between runs ([Cost and context control](recipes/cost-and-context.md)).
 
 ## Testing
 

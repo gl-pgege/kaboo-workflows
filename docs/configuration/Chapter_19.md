@@ -49,7 +49,7 @@ agents:
 
 ### Shorthands
 
-`attachments:` on an agent accepts the same shorthand style as `history:`:
+`attachments:` on an agent accepts the same shorthand style as `memory:`:
 
 | Value | Meaning |
 |-------|---------|

@@ -8,14 +8,13 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
 from ...exceptions import ConfigurationError
-from ...hooks._transcript import DEFAULT_MIN_CHARS
 from ...hooks.history_hook import HistoryPolicy
 from ...manifest import build_manifest
 from ...mcp.client import ToolView
 from ...mcp.lifecycle import MCPLifecycle
 from ...wire import make_event_queue
 from .mcp import resolve_mcp_client, resolve_mcp_server
-from .models import resolve_model
+from .models import context_window_of, resolve_model
 
 if TYPE_CHECKING:
     from strands import Agent
@@ -271,23 +270,22 @@ def _auto_resolve_stream_groups(
 def _resolve_history(
     app_config: AppConfig | None,
 ) -> dict[str, tuple[str, bool]]:
-    """Resolve per-agent history keys and enablement.
+    """Resolve per-agent memory keys and enablement.
 
     Returns ``{agent_name: (key, enabled)}`` where:
 
-    - ``key`` is the agent's ``history.group`` (shared-transcript bucket) when
-      set, else its stable dot-path stream group (reused from
+    - ``key`` is the agent's ``memory.group`` (shared bucket) when set, else
+      its stable dot-path stream group (reused from
       :func:`_auto_resolve_stream_groups`). Grouped agents therefore collapse
-      to one key and share a transcript.
-    - ``enabled`` is the agent's ``history.enabled`` when the agent declares
-      ``history:``, otherwise the global ``AppConfig.history`` default.
+      to one key and share a memory.
+    - ``enabled`` is the agent's ``memory.enabled`` when the agent declares
+      ``memory:``, otherwise the global ``AppConfig.memory`` default.
 
     A delegate orchestration maps to its entry agent's ``(key, enabled)``: the
     agent that runs as the orchestration is a fork of that agent, so it reads
-    and writes the same transcript the declared agent would.
+    and writes the same memory the declared agent would.
 
-    The entry agent is intentionally included but ignored at wire time — its
-    transcript is always the CopilotKit chat, not the ``kaboo_sessions`` blob.
+    The entry agent is included: the adapter reads its key, and always enables it.
     """
     from ..schema import DelegateOrchestrationDef
 
@@ -295,18 +293,18 @@ def _resolve_history(
         return {}
 
     stream_groups = _auto_resolve_stream_groups(app_config)
-    default_enabled = app_config.history
+    default_enabled = app_config.memory
 
     history: dict[str, tuple[str, bool]] = {}
     for name, agent_def in app_config.agents.items():
         group, _title = stream_groups.get(name, (name, name))
         key = group
         enabled = default_enabled
-        agent_history = agent_def.history
-        if agent_history is not None and not isinstance(agent_history, bool):
-            enabled = agent_history.enabled
-            if agent_history.group:
-                key = agent_history.group
+        memory = agent_def.memory
+        if memory is not None and not isinstance(memory, bool):
+            enabled = memory.enabled
+            if memory.group:
+                key = memory.group
         history[name] = (key, enabled)
     for name, orch_def in app_config.orchestrations.items():
         if isinstance(orch_def, DelegateOrchestrationDef) and orch_def.entry_name in history:
@@ -317,43 +315,43 @@ def _resolve_history(
 def _resolve_history_policies(
     app_config: AppConfig | None, models: dict[str, Model]
 ) -> dict[str, HistoryPolicy]:
-    """Resolve how each agent's written-back history is shaped.
+    """Resolve how each agent's memory is compacted between runs.
 
-    Only agents with ``history.keep: masked`` appear. Masking spares the tool
-    results that ``context.clear_tool_results`` would spare: those under its
-    ``min_chars`` (1500 without one) and those of its ``keep_tools``. The
-    summarizer is looked up in *models* by ``history.summarize_model``. A
-    delegate orchestration takes its entry agent's policy, as in
-    :func:`_resolve_history`.
+    Only agents whose model declares a ``context_window`` appear: every other
+    agent keeps its memory in full. The limits are the agent's ``memory:``
+    shares (the defaults without one) of that window. The summarizer is looked
+    up in *models* by ``memory.summarize_model``. A delegate orchestration
+    takes its entry agent's policy, as in :func:`_resolve_history`.
 
     Raises:
         ConfigurationError: If a ``summarize_model`` is not among *models*.
     """
-    from ..schema import DelegateOrchestrationDef
+    from ..schema import DelegateOrchestrationDef, MemoryDef
 
     if app_config is None:
         return {}
 
     policies: dict[str, HistoryPolicy] = {}
     for name, agent_def in app_config.agents.items():
-        history = agent_def.history
-        if history is None or isinstance(history, bool) or history.keep == "full":
+        window = context_window_of(agent_def.model, models)
+        if window is None:
             continue
+        memory = agent_def.memory if isinstance(agent_def.memory, MemoryDef) else MemoryDef()
         summarizer = None
-        if history.summarize_model is not None:
-            summarizer = models.get(history.summarize_model)
+        if memory.summarize_model is not None:
+            summarizer = models.get(memory.summarize_model)
             if summarizer is None:
                 raise ConfigurationError(
-                    f"Agent '{name}' summarizes its history with model "
-                    f"'{history.summarize_model}', which this session did not resolve.\n"
+                    f"Agent '{name}' summarizes its memory with model "
+                    f"'{memory.summarize_model}', which this session did not resolve.\n"
                     f"Available models: {sorted(models)}"
                 )
-        clearing = agent_def.context.clear_tool_results if agent_def.context is not None else None
         policies[name] = HistoryPolicy(
-            keep=history.keep,
-            min_chars=clearing.min_chars if clearing is not None else DEFAULT_MIN_CHARS,
-            keep_tools=frozenset(clearing.keep_tools if clearing is not None else ()),
-            summarize_over=history.summarize_over,
+            compact_at_tokens=int(memory.compact_at * window),
+            compact_to_tokens=int(memory.compact_to * window),
+            keep_recent_turns=memory.keep_recent_turns,
+            min_chars=memory.min_chars,
+            keep_tools=frozenset(memory.keep_tools),
             summarizer=summarizer,
         )
     for name, orch_def in app_config.orchestrations.items():

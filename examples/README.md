@@ -30,7 +30,7 @@ end-to-end test that proves its exact behaviour.
 | 16 | [16_swarm_in_graph](./16_swarm_in_graph/) | A swarm and a delegate side by side inside one graph | [swarm-and-graph](../docs/workflows/swarm-and-graph.md) |
 | 17 | [17_parallel](./17_parallel/) | Parallel top-level batch + nested parallelism | [parallel](../docs/workflows/parallel.md) |
 | 18 | [18_hitl](./18_hitl/) | Nested + parallel human-in-the-loop gates | [human-in-the-loop](../docs/workflows/human-in-the-loop.md) |
-| 19 | [19_multiturn_history](./19_multiturn_history/) | Client-driven sub-agent memory across turns | [multi-turn-history](../docs/workflows/multi-turn-history.md) |
+| 19 | [19_multiturn_history](./19_multiturn_history/) | Sub-agent memory across turns, compacted in shares of the context window | [memory](../docs/workflows/memory.md) |
 | 20 | [20_error_and_rejection](./20_error_and_rejection/) | Isolated errors + safe rejection of gated tools | [errors-and-rejection](../docs/workflows/errors-and-rejection.md) |
 
 ## Prerequisites

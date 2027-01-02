@@ -60,37 +60,48 @@ conversation_manager:
     strategy: semantic_relevance
 ```
 
-## What the Model Is Sent: `context:`
+## What the Model Is Sent
 
-A conversation manager decides what an agent keeps. `context:` shapes only the
-copy of that conversation each model call is sent: the agent's own messages, the
-chat a client stores and the history written back for it stay exactly as they
-were.
+A conversation manager decides what an agent keeps. kaboo also reshapes the copy
+of that conversation each model call is sent: the agent's own messages, the chat
+a client stores and the memory the host keeps stay exactly as they were.
 
 ### Clearing old tool results
 
 An agent working through many tool calls resends every earlier result on every
-model turn. `clear_tool_results` replaces the older ones once the input grows:
+model turn. Once what its model is sent passes `memory.in_turn_clear_at` of the
+model's `context_window` (85% by default), the older results are replaced:
 
 ```yaml
+models:
+  sonnet:
+    provider: bedrock
+    model_id: us.anthropic.claude-sonnet-4-5-20250929-v1:0
+    context_window: 200000
+
 agents:
   analyst:
+    model: sonnet
     mcp: [warehouse]
-    context:
-      clear_tool_results:
-        trigger: 60000            # estimated input tokens before anything is cleared
-        keep_last: 3              # results of the 3 most recent turns always stay
-        min_chars: 1500           # shorter results always stay
-        keep_tools: [warehouse___get_schema]
+    memory:
+      in_turn_clear_at: 0.3       # clear once the input passes 60,000 tokens
+      min_chars: 1500             # shorter results always stay
+      keep_tools: [warehouse___get_schema]
 ```
 
-| Key | Default | Meaning |
-|-----|---------|---------|
-| `trigger` | *(required)* | Estimated input tokens (system prompt plus messages, four characters a token) above which results are cleared before a model call. The `structuredContent` strands keeps beside an MCP tool's result isn't counted, since no model is sent it. |
-| `keep_last` | `3` | How many of the most recent turns keep their results; at least 1. A turn is every result of one model response, so a batch of parallel calls stays or goes together, and the newest batch, which the model has not read yet, is always sent whole. |
-| `step` | `keep_last` | How many turns are cleared at once. Results are cleared in whole steps, so between two steps the copy sent to the model changes only at its end and a cached prompt prefix keeps applying; the most recent turns that keep their results number from `keep_last` to `keep_last + step - 1`. `1` clears a turn as soon as it leaves the last `keep_last`. |
-| `min_chars` | `1500` | Results shorter than this many characters always stay. |
-| `keep_tools` | `[]` | Tools whose results always stay. |
+- The input is estimated at four characters a token, system prompt plus
+  messages. The `structuredContent` strands keeps beside an MCP tool's result
+  isn't counted, since no model is sent it, and an image or document counts as
+  1,600 tokens whatever its size.
+- The results of the three most recent turns always stay. A turn is every result
+  of one model response, so a batch of parallel calls stays or goes together, and
+  the newest batch, which the model has not read yet, is always sent whole.
+- Turns are cleared three at a time, so between two clearings the copy sent to
+  the model changes only at its end and a cached prompt prefix keeps applying.
+- Results shorter than `min_chars` characters and the results of `keep_tools`
+  always stay. The same two settings spare results when memory is compacted
+  between runs ([Memory](../workflows/memory.md)).
+- A model without `context_window` never clears anything.
 
 A cleared result keeps its call and reads:
 
@@ -118,7 +129,7 @@ text stays, as Bedrock requires.
 
 ### Calls to tools an agent does not have
 
-Every agent, with or without `context:`, turns a `toolUse` for a tool it does not
+Every agent turns a `toolUse` for a tool it does not
 have into a text note on the copy its model is sent:
 
 ```text
@@ -126,7 +137,7 @@ Earlier step (analyze_sql, a tool you don't have): asked {"input": "revenue in 2
 ```
 
 Such calls reach an agent through a transcript it did not write: the chat, when
-the workflow changed between turns, or a `history.group` shared with an agent
+the workflow changed between turns, or a `memory.group` shared with an agent
 whose tools differ. A model shown a call it cannot make tends to make it anyway.
 A delegate (a name without `___`) keeps up to 2,000 characters of input and its
 whole result; an MCP tool (`<target>___<tool>`) keeps 500 characters of input

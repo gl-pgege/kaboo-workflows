@@ -52,11 +52,11 @@ def test_sanitize_collection_keys_updates_model_and_mcp_references():
 def test_sanitize_collection_keys_updates_the_summarize_model_reference():
     raw = {
         "models": {"cheap model": {"provider": "bedrock", "model_id": "m"}},
-        "agents": {"a": {"history": {"keep": "masked", "summarize_model": "cheap model"}}},
+        "agents": {"a": {"memory": {"summarize_model": "cheap model"}}},
         "entry": "a",
     }
     sanitize_collection_keys(raw)
-    assert raw["agents"]["a"]["history"]["summarize_model"] == "cheap_model"
+    assert raw["agents"]["a"]["memory"]["summarize_model"] == "cheap_model"
 
 
 def test_sanitize_collection_keys_updates_orchestration_references():

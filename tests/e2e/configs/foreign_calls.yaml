@@ -1,6 +1,6 @@
 # Transcripts holding calls to tools the running agent does not have. The
 # coordinator's chat may carry a step from an earlier workflow, and the
-# `finance` history group may carry a step another agent took.
+# `finance` memory group may carry a step another agent took.
 x-model: &m kaboo_workflows.testing:ScriptedModel
 
 models:
@@ -23,7 +23,7 @@ agents:
     tools: ["tests.fakes.gated_tools:submit_report"]
   finance_notes:
     stream: {title: "Finance notes"}
-    history: {group: finance}
+    memory: {group: finance}
     model: keeper
 
 orchestrations:

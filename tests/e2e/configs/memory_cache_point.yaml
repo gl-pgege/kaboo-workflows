@@ -18,7 +18,7 @@ agents:
         final_text: "Coordinator done."
   finance_notes:
     stream: {title: "Finance notes"}
-    history: {group: finance}
+    memory: {group: finance}
     model: claude
 
 orchestrations:

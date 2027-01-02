@@ -1,21 +1,30 @@
-# 19_multiturn_history — Client-driven sub-agent memory
+# 19_multiturn_history — Sub-agent memory sized from the model's context window
 #
 #   assistant_team (delegate):
-#     coordinator ─▶ memo (history: true)
+#     coordinator ─▶ memo (memory: compacted past 70% of the window)
 #
-# A delegate sub-agent normally starts fresh every turn. Set `history: true` on
-# `memo` and its transcript is seeded from `state.kaboo_history` on the way in and
-# captured back into the outgoing snapshot on the way out — so the client (or the
-# kaboo-runtime persistence layer) can carry a sub-agent's memory across turns.
+# Every agent remembers across the turns of a conversation: the host
+# (kaboo-runtime) keeps each agent's memory and hands it to every run. `memory:`
+# sets how it is kept, in shares of the model's `context_window`:
 #
-# The client owns the transcript: kaboo enriches the data structure; you decide
-# where to store it (see the kaboo-runtime library for turnkey persistence).
+#   - between runs, once memo's memory passes compact_at (70% of 128k tokens) it
+#     is compacted: every turn but the newest keep_recent_turns is masked (old
+#     tool results become placeholders), and with summarize_model the oldest
+#     turns are summarised until it fits compact_to (50%);
+#   - within a run, once what the model is sent passes in_turn_clear_at (85%),
+#     old tool results are cleared from the copy sent.
+#
+# A model without context_window keeps memory in full and clears nothing.
 #
 # Run:
 #   uv run python examples/19_multiturn_history/main.py
 
 models:
   default:
+    provider: bedrock
+    model_id: openai.gpt-oss-20b-1:0
+    context_window: 128000
+  summarizer:
     provider: bedrock
     model_id: openai.gpt-oss-20b-1:0
 
@@ -35,10 +44,15 @@ agents:
   memo:
     model: default
     hooks: *hooks
-    history: true
+    memory:
+      compact_at: 0.7
+      compact_to: 0.5
+      keep_recent_turns: 8
+      summarize_model: summarizer
     system_prompt: |
       You keep a running memory of the user's notes. Use the notes from previous
-      turns (provided in your history) when answering follow-up questions.
+      turns (they are in your conversation) when answering follow-up questions.
+      End each reply with a "To remember" list of the notes so far.
 
 orchestrations:
   assistant_team:

@@ -389,28 +389,33 @@ def mask_transcript(
     min_chars: int,
     kept: Collection[str],
     tools: Collection[str],
+    keep_recent: int = 0,
 ) -> list[dict[str, Any]]:
-    """Mask every finished call of a sub-agent's transcript.
+    """Mask every finished call of an agent's transcript but the newest ``keep_recent``.
 
     A finished call keeps its brief, its text and ``toolUse`` blocks — its final
     report among them — and loses its ``reasoningContent`` and every result's
     ``structuredContent``; each of its tool results is cleared as
     :func:`clear_tool_results` would with ``keep_last=0``.
     A call with an unanswered ``toolUse``, such as one paused on an interrupt,
-    is kept whole. Masking a masked transcript changes nothing.
+    and the newest ``keep_recent`` calls are kept whole. Masking a masked
+    transcript changes nothing.
 
     Args:
         messages: The transcript, oldest first.
         min_chars: Results shorter than this are kept.
         kept: Tools whose results are never cleared.
         tools: Names of the tools the agent has.
+        keep_recent: How many of the newest calls stay whole.
 
     Returns:
         The masked transcript.
     """
     masked: list[dict[str, Any]] = []
-    for call in split_calls(messages):
-        if _is_open(call):
+    calls = split_calls(messages)
+    recent = len(calls) - keep_recent
+    for index, call in enumerate(calls):
+        if index >= recent or _is_open(call):
             masked.extend(call)
             continue
         cleared = clear_tool_results(call, keep_last=0, min_chars=min_chars, kept=kept, tools=tools)
@@ -456,17 +461,18 @@ def _is_open(call: list[dict[str, Any]]) -> bool:
 
 
 def split_for_summary(
-    messages: list[dict[str, Any]], budget: int
+    messages: list[dict[str, Any]], budget: int, *, keep_at_least: int = 1
 ) -> tuple[list[list[dict[str, Any]]], list[list[dict[str, Any]]]]:
     """Split a transcript's calls into the oldest, to summarise, and the newest, to keep.
 
     The kept calls are the newest whose estimated tokens fit ``budget``, and
-    always include the newest call.
+    always include the newest ``keep_at_least`` calls (at least one).
     """
     calls = split_calls(messages)
-    kept = calls[-1:]
+    floor = max(keep_at_least, 1)
+    kept = calls[-floor:]
     size = sum(estimate_tokens(call) for call in kept)
-    for call in reversed(calls[:-1]):
+    for call in reversed(calls[: len(calls) - len(kept)]):
         size += estimate_tokens(call)
         if size > budget:
             break

@@ -2,8 +2,9 @@
 
 - error propagation (a failing node surfaces RUN_ERROR, never a hang),
 - HITL interrupt → resume (ask_user pauses the run, resume continues it), and
-- multi-turn client-driven history (a sub-agent's transcript round-trips through
-  ``state.kaboo_sessions.history`` and accumulates across turns).
+- memory across turns (a sub-agent's transcript round-trips through the memory
+  the host keeps and accumulates across turns, and is compacted past
+  ``compact_at`` of its model's context window).
 """
 
 from __future__ import annotations
@@ -314,7 +315,7 @@ def _texts(messages: list[dict]) -> list[str]:
 
 
 async def test_a_forked_delegate_entry_remembers_through_its_entry_agents_group() -> None:
-    # analyze_sql is a fork of sql_analyst (history: {group: sql}). Each turn
+    # analyze_sql is a fork of sql_analyst (memory: {group: sql}). Each turn
     # builds a fresh session, as a per-run config does, so the second turn can
     # only know the first through the state the host replays.
     pipe = Pipeline(
@@ -346,15 +347,27 @@ def _result_texts(messages: list[dict]) -> list[str]:
     ]
 
 
-async def test_a_masked_sub_agent_writes_back_a_paused_call_whole_and_a_finished_one_masked():
+async def test_a_compacted_sub_agent_keeps_a_paused_run_whole_and_masks_all_but_its_newest_call():
+    earlier = [
+        {"role": "user", "content": [{"text": "earlier question"}]},
+        {"role": "assistant", "content": [{"toolUse": {"toolUseId": "e1", "name": "run_query", "input": {"sql": "select 1"}}}]},
+        {"role": "user", "content": [{"toolResult": {"toolUseId": "e1", "status": "success", "content": [{"text": json.dumps({"queryExecutionId": "q-9", "padding": "x" * 2000})}]}}]},
+        {"role": "assistant", "content": [{"text": "Earlier answer."}]},
+    ]
     pipe = Pipeline(str(CONFIGS / "history_masked.yaml"))
 
-    r1 = await pipe.turn("revenue by region", thread_id="m1", run_id="r1")
+    r1 = await pipe.turn(
+        "revenue by region",
+        thread_id="m1",
+        run_id="r1",
+        state={"kaboo_memory": [{"agentKey": "sql", "version": 1, "messages": earlier, "interruptState": None, "agentState": None, "consumedMessageIds": []}]},
+    )
 
     outcome = r1.run_outcome()
     assert getattr(outcome, "type", None) == "interrupt"
     # A paused run is never compacted: the sub-agent resumes from exactly what it had.
     paused = _memory_of(r1, "sql")
+    assert any("q-9" in text and "padding" in text for text in _result_texts(paused))
     assert any("region-199" in text for text in _result_texts(paused))
 
     r2 = await pipe.turn(
@@ -365,15 +378,15 @@ async def test_a_masked_sub_agent_writes_back_a_paused_call_whole_and_a_finished
     )
 
     assert r2.finished() and not r2.errored()
-    # Once the run finishes, the memory is compacted (masked).
+    # Once the run finishes, the memory is compacted: the earlier call is masked, and the
+    # newest (keep_recent_turns: 1) stays whole.
     finished = _memory_of(r2, "sql")
-    assert (
-        "Result cleared (run_query, queryExecutionId=q-123): call it again to see it."
-        in _result_texts(finished)
-    )
-    assert _texts(finished)[0] == "revenue by region"
+    results = _result_texts(finished)
+    assert results[0] == "Result cleared (run_query, queryExecutionId=q-9): call it again to see it."
+    assert any("region-199" in text for text in results[1:])
+    assert _texts(finished)[0] == "earlier question"
+    assert "revenue by region" in _texts(finished)
     assert _texts(finished)[-1] == "Revenue by region is ready."
-    assert any("region-199" in text for text in _result_texts(r2.exchange.outbound["sql"]))
 
 
 def _memory_of(result: Any, key: str) -> list[dict]:
@@ -393,7 +406,7 @@ def _analyst_call(n: int, report: str) -> list[dict]:
     ]
 
 
-async def test_a_memory_over_summarize_over_is_written_back_with_its_oldest_calls_summarised():
+async def test_a_memory_past_compact_at_is_written_back_with_its_oldest_calls_summarised():
     remember = "## To remember\n- revenue is stored in cents"
     stored = [
         *_analyst_call(1, f"Revenue is $42M.\n\n{remember}"),
@@ -419,9 +432,15 @@ async def test_a_memory_over_summarize_over_is_written_back_with_its_oldest_call
     assert _texts(memory)[-2:] == ["and by region?", "By region it is ready."]
 
 
-async def test_history_disabled_sub_agent_does_not_persist() -> None:
-    # A sub-agent with no history: keeps no memory (statelessness is the default);
-    # the entry agent, whose conversation is the chat, always does.
+async def test_every_agent_remembers_by_default() -> None:
     r = await run_pipeline(str(CONFIGS / "delegate.yaml"), "go")
+    assert len(r.exchange.outbound) == 3
+    assert "coordinator" in r.exchange.outbound
+
+
+async def test_memory_false_sub_agents_do_not_persist() -> None:
+    # With the global memory: false, sub-agents keep no memory; the entry agent,
+    # whose conversation is the chat, always does.
+    r = await run_pipeline(str(CONFIGS / "memory_off.yaml"), "go")
     assert list(r.exchange.outbound) == ["coordinator"]
     assert [memory["agentKey"] for memory in r.memory] == ["coordinator"]

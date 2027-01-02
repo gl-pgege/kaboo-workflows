@@ -40,7 +40,7 @@ functions loaded from files or modules; tools the browser runs, such as
 `ask_user`, arrive with each run and reach the agents whose `client_tools` name
 them. Hooks are lifecycle callbacks for event publishing, interrupts and
 guards. `state_effects` write tool results into the shared state. The remaining
-root keys are settings rather than wiring: `history`, `telemetry`, `runtime`,
+root keys are settings rather than wiring: `memory`, `telemetry`, `runtime`,
 `log_level` and `version`, plus `vars` for interpolation.
 
 ## Orchestration shapes

@@ -19,7 +19,7 @@ from ...utils import load_object
 from .conversation_manager import resolve_conversation_manager
 from .hooks import resolve_hook_entry
 from .mcp import resolve_tools
-from .models import resolve_model, with_thinking
+from .models import context_window_of, resolve_model, with_thinking
 
 if TYPE_CHECKING:
     from strands.agent.conversation_manager import ConversationManager
@@ -106,7 +106,7 @@ def build_agent_from_def(
     # 4. MCP clients as tool providers
     tool_providers: list[Any] = [mcp_clients[n] for n in agent_def.mcp]
 
-    # 5. Resolve conversation manager. An agent's history is its memory, which only kaboo's
+    # 5. Resolve conversation manager. An agent's messages are its memory, which only kaboo's
     # compaction shortens: strands' default sliding window (40 messages) would trim it silently
     # after every invocation, mid-turn too.
     conversation_manager: ConversationManager = NullConversationManager()
@@ -150,28 +150,22 @@ def build_agent_from_def(
 
     # 6bbb. Attached at build time for the same reason as the ReferenceHook: it
     # must reach the per-thread clone the AG-UI adapter runs for the entry.
-    clearing = agent_def.context.clear_tool_results if agent_def.context is not None else None
-    if clearing is None:
-        hooks.append(
-            ContextHook(
-                client_tools=agent_def.client_tools,
-                workspace=agent_def.workspace,
-                views=agent_def.views,
-            )
+    # Old tool results are cleared past memory.in_turn_clear_at of the model's
+    # context window; without a window nothing is cleared.
+    from ..schema import MemoryDef
+
+    memory = agent_def.memory if isinstance(agent_def.memory, MemoryDef) else MemoryDef()
+    window = context_window_of(agent_def.model, models)
+    hooks.append(
+        ContextHook(
+            clear_trigger=int(memory.in_turn_clear_at * window) if window is not None else None,
+            min_chars=memory.min_chars,
+            keep_tools=memory.keep_tools,
+            client_tools=agent_def.client_tools,
+            workspace=agent_def.workspace,
+            views=agent_def.views,
         )
-    else:
-        hooks.append(
-            ContextHook(
-                clear_trigger=clearing.trigger,
-                keep_last=clearing.keep_last,
-                clear_step=clearing.step,
-                min_chars=clearing.min_chars,
-                keep_tools=clearing.keep_tools,
-                client_tools=agent_def.client_tools,
-                workspace=agent_def.workspace,
-                views=agent_def.views,
-            )
-        )
+    )
     hooks.append(StateEffectsHook(agent_name=name))
 
     # 6bbbb. Media a tool returned as data becomes media blocks; attached at

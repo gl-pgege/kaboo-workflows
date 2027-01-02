@@ -643,9 +643,9 @@ behind it. The [recipes](recipes/index.md) show them in full.
   Bedrock's four cache points pay for themselves on the first tool loop.
 - **Think where it pays.** Thinking on the agent that plans and judges, off for
   the ones executing clear instructions.
-- **Do not resend what the agent no longer needs.** Clear old tool results
-  within a run and mask them in history between runs
-  ([Cost and context control](recipes/cost-and-context.md)).
+- **Do not resend what the agent no longer needs.** Give each model its
+  `context_window`, so old tool results are cleared within a run and masked in
+  memory between runs ([Cost and context control](recipes/cost-and-context.md)).
 
 ## Testing
 
@@ -714,7 +714,7 @@ functions loaded from files or modules; tools the browser runs, such as
 `ask_user`, arrive with each run and reach the agents whose `client_tools` name
 them. Hooks are lifecycle callbacks for event publishing, interrupts and
 guards. `state_effects` write tool results into the shared state. The remaining
-root keys are settings rather than wiring: `history`, `telemetry`, `runtime`,
+root keys are settings rather than wiring: `memory`, `telemetry`, `runtime`,
 `log_level` and `version`, plus `vars` for interpolation.
 
 ## Orchestration shapes
@@ -889,7 +889,7 @@ Here is the full list of top-level keys you can put in a config file:
 | `mcp_servers` | dict | No | Named MCP server definitions (managed lifecycle). |
 | `mcp_clients` | dict | No | Named MCP client connections. |
 | `entry` | string | **Yes** | Name of the agent or orchestration to use as the entry point. |
-| `history` | bool | No | Default for per-agent conversation history when an agent omits `history:`. Default: `false`. See [Chapter 7](Chapter_07.md). |
+| `memory` | bool | No | Whether an agent that omits `memory:` remembers across turns. Default: `true`. See [Memory](../workflows/memory.md). |
 | `attachments` | dict | No | How agents receive files and references. Default: reference mode with the fetch tool on. See [Chapter 19](Chapter_19.md). |
 | `telemetry` | dict | No | OpenTelemetry export. Off unless `enabled: true`. See [Chapter 15](Chapter_15.md). |
 | `runtime` | dict | No | Runtime behaviour switches (`allow_invocation_overrides`, `persist_session_state`). |
@@ -1755,7 +1755,7 @@ orchestrations:
 
 ---
 
-kaboo-workflows keeps no store of its own for what agents remember. The host that serves the workflow, [kaboo-runtime](https://github.com/gl-pgege/kaboo-runtime), owns every agent's memory and hands it to each run in `state.kaboo_memory`. The run sends every change back as it happens, as `kaboo.memory` events, so a stop, a crash or a lost connection never loses what happened before it. There is nothing to configure in YAML for this.
+kaboo-workflows keeps no store of its own for what agents remember. The host that serves the workflow, [kaboo-runtime](https://github.com/gl-pgege/kaboo-runtime), owns every agent's memory and hands it to each run in `state.kaboo_memory`. The run sends every change back as it happens, as `kaboo.memory` events, so a stop, a crash or a lost connection never loses what happened before it. There is no store to configure; `memory:` on an agent only decides whether it remembers and how its memory is compacted, in shares of its model's `context_window` (see [Memory](../workflows/memory.md)).
 
 Outside a host, with `load()` or `load_session()`, agents start fresh each time they are built and keep their messages only for as long as the Python objects live.
 
@@ -1875,37 +1875,48 @@ conversation_manager:
     strategy: semantic_relevance
 ```
 
-## What the Model Is Sent: `context:`
+## What the Model Is Sent
 
-A conversation manager decides what an agent keeps. `context:` shapes only the
-copy of that conversation each model call is sent: the agent's own messages, the
-chat a client stores and the history written back for it stay exactly as they
-were.
+A conversation manager decides what an agent keeps. kaboo also reshapes the copy
+of that conversation each model call is sent: the agent's own messages, the chat
+a client stores and the memory the host keeps stay exactly as they were.
 
 ### Clearing old tool results
 
 An agent working through many tool calls resends every earlier result on every
-model turn. `clear_tool_results` replaces the older ones once the input grows:
+model turn. Once what its model is sent passes `memory.in_turn_clear_at` of the
+model's `context_window` (85% by default), the older results are replaced:
 
 ```yaml
+models:
+  sonnet:
+    provider: bedrock
+    model_id: us.anthropic.claude-sonnet-4-5-20250929-v1:0
+    context_window: 200000
+
 agents:
   analyst:
+    model: sonnet
     mcp: [warehouse]
-    context:
-      clear_tool_results:
-        trigger: 60000            # estimated input tokens before anything is cleared
-        keep_last: 3              # results of the 3 most recent turns always stay
-        min_chars: 1500           # shorter results always stay
-        keep_tools: [warehouse___get_schema]
+    memory:
+      in_turn_clear_at: 0.3       # clear once the input passes 60,000 tokens
+      min_chars: 1500             # shorter results always stay
+      keep_tools: [warehouse___get_schema]
 ```
 
-| Key | Default | Meaning |
-|-----|---------|---------|
-| `trigger` | *(required)* | Estimated input tokens (system prompt plus messages, four characters a token) above which results are cleared before a model call. The `structuredContent` strands keeps beside an MCP tool's result isn't counted, since no model is sent it. |
-| `keep_last` | `3` | How many of the most recent turns keep their results; at least 1. A turn is every result of one model response, so a batch of parallel calls stays or goes together, and the newest batch, which the model has not read yet, is always sent whole. |
-| `step` | `keep_last` | How many turns are cleared at once. Results are cleared in whole steps, so between two steps the copy sent to the model changes only at its end and a cached prompt prefix keeps applying; the most recent turns that keep their results number from `keep_last` to `keep_last + step - 1`. `1` clears a turn as soon as it leaves the last `keep_last`. |
-| `min_chars` | `1500` | Results shorter than this many characters always stay. |
-| `keep_tools` | `[]` | Tools whose results always stay. |
+- The input is estimated at four characters a token, system prompt plus
+  messages. The `structuredContent` strands keeps beside an MCP tool's result
+  isn't counted, since no model is sent it, and an image or document counts as
+  1,600 tokens whatever its size.
+- The results of the three most recent turns always stay. A turn is every result
+  of one model response, so a batch of parallel calls stays or goes together, and
+  the newest batch, which the model has not read yet, is always sent whole.
+- Turns are cleared three at a time, so between two clearings the copy sent to
+  the model changes only at its end and a cached prompt prefix keeps applying.
+- Results shorter than `min_chars` characters and the results of `keep_tools`
+  always stay. The same two settings spare results when memory is compacted
+  between runs ([Memory](../workflows/memory.md)).
+- A model without `context_window` never clears anything.
 
 A cleared result keeps its call and reads:
 
@@ -1933,7 +1944,7 @@ text stays, as Bedrock requires.
 
 ### Calls to tools an agent does not have
 
-Every agent, with or without `context:`, turns a `toolUse` for a tool it does not
+Every agent turns a `toolUse` for a tool it does not
 have into a text note on the copy its model is sent:
 
 ```text
@@ -1941,7 +1952,7 @@ Earlier step (analyze_sql, a tool you don't have): asked {"input": "revenue in 2
 ```
 
 Such calls reach an agent through a transcript it did not write: the chat, when
-the workflow changed between turns, or a `history.group` shared with an agent
+the workflow changed between turns, or a `memory.group` shared with an agent
 whose tools differ. A model shown a call it cannot make tends to make it anyway.
 A delegate (a name without `___`) keeps up to 2,000 characters of input and its
 whole result; an MCP tool (`<target>___<tool>`) keeps 500 characters of input
@@ -2730,7 +2741,7 @@ resolved = load(["base.yaml", "agents.yaml", "mcp.yaml"])
 **Singleton fields** use last-wins semantics:
 
 Everything that is not one of those five collections is a singleton, so the rule
-is simpler than a list: `entry`, `history`, `attachments`,
+is simpler than a list: `entry`, `memory`, `attachments`,
 `runtime`, `telemetry`, `log_level` and `version` all take the last file's
 value.
 
@@ -2814,7 +2825,7 @@ A server whose runs bring their own workflow needs the opposite — **substituti
 |---------|------------------|-----------------|
 | `agents`, `orchestrations` | merged; duplicate name is an error | **replaced** wholesale by the overlay |
 | `models`, `mcp_clients` | merged; duplicate name is an error | **unioned**, and the overlay wins a name clash |
-| `entry`, `runtime`, `attachments`, `telemetry`, `history`, `log_level` | last-wins | last-wins from the overlay |
+| `entry`, `runtime`, `attachments`, `telemetry`, `memory`, `log_level` | last-wins | last-wins from the overlay |
 | `mcp_servers` | merged | **rejected** in an overlay |
 
 Only `agents` and `orchestrations` are genuinely replaced. `entry` is last-wins
@@ -3462,7 +3473,7 @@ agents: {}            # Named agent definitions (required: at least one)
 orchestrations: {}    # Named orchestration definitions
 mcp_servers: {}       # Named MCP server definitions
 mcp_clients: {}       # Named MCP client connections
-history: false        # Default for per-agent history when an agent omits history:
+memory: true          # Whether agents without their own memory: remember
 attachments: {}       # Global reference/attachment policy (AttachmentsDef)
 runtime: {}           # Runtime behavior toggles (RuntimeDef)
 telemetry: {}         # OpenTelemetry export (TelemetryDef), off by default
@@ -3483,6 +3494,9 @@ models:
     params: {}        # Provider-specific kwargs. For bedrock, client_config:
                       # {read_timeout, connect_timeout, retries: {max_attempts, mode}}
                       # sets the boto client (Chapter 2)
+    context_window: null  # The model's input window in tokens; every memory:
+                          # limit is a share of it. Without it, memory is kept
+                          # in full and nothing is cleared
     thinking: null    # bedrock only: false | true | {effort, display}, the
                       # default for every agent on this model (Chapter 2)
 ```
@@ -3508,9 +3522,8 @@ agents:
                                    # labelled in the event stream (Chapter 15)
     interrupt: null                # InterruptDef (below), or true for the defaults:
                                    # {tools: [], ask_user: true}
-    history: null                  # true/false, or a HistoryDef (below); falls back
-                                   # to the root history: default
-    context: null                  # ContextDef (below): what the model is sent
+    memory: null                   # true/false, or a MemoryDef (below); unset, the
+                                   # root memory: decides, with the default limits
     attachments: null              # none | reference | inline | bool | {enabled, inline}
     output_schema: null            # Import path to a Pydantic model the agent must
                                    # return (module.path:Model)
@@ -3542,36 +3555,28 @@ Scopes wider than `once` are offered only when the host remembers decisions
 [Tools that enforce their own approvals](../workflows/human-in-the-loop.md#tools-that-enforce-their-own-approvals)
 for `tool_approvals`.
 
-## HistoryDef
+## MemoryDef
 
 ```yaml
 agents:
   name:
-    history:
+    memory:                        # Shares are of the model's context_window
       enabled: true                # Remember across turns of the conversation
-      group: null                  # Shared transcript bucket (default: the agent's path)
-      keep: full                   # full | masked — masked writes back each finished
-                                   # call without its tool results or reasoning
-      summarize_over: null         # Tokens; with keep: masked, summarise the oldest
-                                   # calls once the written-back memory passes this
-      summarize_model: null        # A name under models:; required with summarize_over
+      group: null                  # Shared memory bucket (default: the agent's path)
+      compact_at: 0.7              # Between runs, compact once memory passes this share
+      compact_to: 0.5              # ...summarising down to this share (with summarize_model)
+      keep_recent_turns: 8         # Newest turns, never masked or summarised (>= 1)
+      in_turn_clear_at: 0.85       # Within a run, clear old tool results from what the
+                                   # model is sent past this share (Chapter 8)
+      summarize_model: null        # A name under models:; without it compaction only masks
+      keep_tools: []               # Tools whose results are never cleared or masked
+      min_chars: 1500              # Shorter results are never cleared or masked
 ```
 
-A delegate orchestration's forked agent remembers exactly as its `entry_name`
-agent's `history:` says. See [Multi-turn history](../workflows/multi-turn-history.md).
-
-## ContextDef
-
-```yaml
-agents:
-  name:
-    context:
-      clear_tool_results:          # Off when absent (Chapter 8)
-        trigger: 60000             # Required: estimated input tokens
-        keep_last: 3               # Most recent turns whose results always stay (>= 1)
-        min_chars: 1500            # Shorter results always stay
-        keep_tools: []             # Tools whose results always stay
-```
+`0 < compact_to < compact_at <= 1` and `0 < in_turn_clear_at <= 1`. A model
+without `context_window` keeps memory in full and clears nothing. A delegate
+orchestration's forked agent remembers exactly as its `entry_name` agent's
+`memory:` says. See [Memory](../workflows/memory.md).
 
 ## AttachmentsDef
 
@@ -3819,7 +3824,7 @@ agents:
 
 ### Shorthands
 
-`attachments:` on an agent accepts the same shorthand style as `history:`:
+`attachments:` on an agent accepts the same shorthand style as `memory:`:
 
 | Value | Meaning |
 |-------|---------|
@@ -4913,8 +4918,8 @@ models:
 
 Three of Bedrock's four cache points: a tool loop re-reads its system prompt,
 tools and earlier turns from the cache instead of paying for them again on
-every call. Loaded history keeps a cache point of its own
-([Multi-turn history](../workflows/multi-turn-history.md#loaded-memory-is-cached-on-bedrock)).
+every call. Loaded memory keeps a cache point of its own
+([Memory](../workflows/memory.md#loaded-memory-is-cached-on-bedrock)).
 Anything that rewrites the start of the prompt on every call — a timestamp at
 the top of a system prompt, say — defeats the cache; append such lines at the
 end instead.
@@ -4939,23 +4944,32 @@ mechanical work against clear instructions rarely gain from it; the agent that
 plans and judges does. Adaptive thinking needs a model that supports it — a
 config written for Sonnet 5 sent to an older model fails at the provider.
 
-## 3. Clear old tool results
+## 3. Give every model its context window
 
 ```yaml
+models:
+  default:
+    provider: bedrock
+    model_id: us.anthropic.claude-sonnet-5
+    context_window: 200000
+
 agents:
   sql_analyst:
-    context:
-      clear_tool_results:
-        trigger: 60000
-        keep_last: 3
-        keep_tools: [sql___get_schema]
+    model: default
+    memory:
+      in_turn_clear_at: 0.3        # clear old results past 60,000 tokens
+      keep_tools: [sql___get_schema]
 ```
 
-Query results are the bulk of a long analysis, and an agent rarely needs the
-ninth-from-last one verbatim. Past the trigger, older results are replaced by a
-line naming the tool and the ids in the result, so the agent can fetch again
-what it actually needs ([Chapter 8](../configuration/Chapter_08.md#clearing-old-tool-results)).
-Keep reference results such as a schema.
+Every memory limit is a share of `context_window`; without it an agent keeps
+everything and clears nothing. Query results are the bulk of a long analysis,
+and an agent rarely needs the ninth-from-last one verbatim. Within a run, once
+what the model is sent passes `in_turn_clear_at` (85% by default), older results
+are replaced by a line naming the tool and the ids in the result, so the agent
+can fetch again what it actually needs
+([Chapter 8](../configuration/Chapter_08.md#clearing-old-tool-results)). Keep
+reference results such as a schema. Clearing sooner than the default costs a
+little cache but saves every call after it.
 
 ## 4. Bound what carries across turns
 
@@ -4965,23 +4979,24 @@ agents:
     conversation_manager:
       type: strands.agent:SlidingWindowConversationManager
       params: {window_size: 80}
-    history:
+    memory:
       group: orchestrator
   sql_analyst:
-    history:
+    memory:
       group: sql
-      keep: masked
-      summarize_over: 40000
+      compact_at: 0.4
+      compact_to: 0.2
+      keep_recent_turns: 4
       summarize_model: utility
 ```
 
-A sliding window bounds what an agent keeps within a run. History bounds what
-it carries into the next turn: masked history writes back each finished tool
-result as a one-line pointer the agent can call again, and `summarize_over`
-has a cheap model condense the oldest calls once the masked memory still grows
-too large
-([Multi-turn history](../workflows/multi-turn-history.md#keeping-a-masked-memory)).
-Agents that share a history `group` share one memory — useful when two agents
+A sliding window bounds what an agent keeps within a run. `memory:` bounds what
+it carries into the next turn: once its memory passes `compact_at` of the window,
+every turn but the newest `keep_recent_turns` has its tool results replaced by
+one-line pointers the agent can call again, and `summarize_model` has a cheap
+model condense the oldest turns until the memory fits `compact_to`
+([Memory](../workflows/memory.md#compaction-between-runs)).
+Agents that share a memory `group` share one memory — useful when two agents
 take turns as the same voice.
 
 ## 5. Keep toolboxes small
@@ -7147,8 +7162,11 @@ upgraded — see
 
 ## 0.39
 
-0.39 removes session managers. **Breaking** for configs that set
-`session_manager:` and for code that passes `session_id=` to `load_session`.
+0.39 removes session managers and replaces `history:` and
+`context.clear_tool_results:` with one `memory:` block sized from the model's
+context window. **Breaking** for configs that set `session_manager:`,
+`history:` or `context:`, for code that passes `session_id=` to `load_session`,
+and for workflows whose sub-agents relied on forgetting by default.
 
 ### `session_manager:` is gone
 
@@ -7195,6 +7213,94 @@ The id only named a session manager's store, so the argument is removed:
 -resolved = load_session(app_config, infra, session_id=thread_id)
 +resolved = load_session(app_config, infra)
 ```
+
+### `history:` and `context:` become `memory:` and `context_window`
+
+**Who:** configs with `history:` at the top level or on an agent, or
+`context:` (`clear_tool_results`) on an agent; code that builds `HistoryPolicy`.
+
+What an agent remembers, how its memory is compacted between runs and when old
+tool results are cleared within a run are now one `memory:` block per agent.
+Its limits are shares of the model's input window, which the model declares as
+`context_window`, instead of token counts set per agent. A config that still
+sets `history:` or `context:` fails validation, naming the replacement:
+
+```
+history: was replaced in 0.39 by memory:, whose limits are shares of the
+model's context_window (...). See docs/upgrading.md#039
+context: was removed in 0.39: clear_tool_results is now memory.in_turn_clear_at,
+a share of the model's context_window, with memory.min_chars and memory.keep_tools.
+```
+
+Before:
+
+```yaml
+history: true
+
+models:
+  sonnet: {provider: bedrock, model_id: us.anthropic.claude-sonnet-4-5-20250929-v1:0}
+  haiku: {provider: bedrock, model_id: us.anthropic.claude-haiku-4-5-20251001-v1:0}
+
+agents:
+  sql_analyst:
+    model: sonnet
+    history:
+      group: sql
+      keep: masked
+      summarize_over: 40000
+      summarize_model: haiku
+    context:
+      clear_tool_results:
+        trigger: 60000
+        keep_last: 3
+        min_chars: 1500
+        keep_tools: [warehouse___get_schema]
+```
+
+After:
+
+```yaml
+models:
+  sonnet:
+    provider: bedrock
+    model_id: us.anthropic.claude-sonnet-4-5-20250929-v1:0
+    context_window: 200000
+  haiku: {provider: bedrock, model_id: us.anthropic.claude-haiku-4-5-20251001-v1:0}
+
+agents:
+  sql_analyst:
+    model: sonnet
+    memory:
+      group: sql
+      compact_at: 0.3             # compact past 60,000 tokens...
+      compact_to: 0.2             # ...summarising down to 40,000
+      keep_recent_turns: 8
+      in_turn_clear_at: 0.3       # was clear_tool_results.trigger: 60000
+      summarize_model: haiku
+      min_chars: 1500
+      keep_tools: [warehouse___get_schema]
+```
+
+| Before | After |
+|--------|-------|
+| root `history: false` (the default) | root `memory: true` is the default: every agent remembers. Set `memory: false` at the root, or on an agent, for the old behaviour. |
+| `history: true` or `false`, `history.enabled`, `history.group` | `memory: true` or `false`, `memory.enabled`, `memory.group` |
+| `history.keep: masked` | Masking happens once the memory passes `memory.compact_at` (0.7) of the window, and spares the newest `keep_recent_turns` (8) turns. `keep: full` is what a model without `context_window` does. |
+| `history.summarize_over: N` | `memory.compact_to`, the share a masked memory is summarised down to; the newest turns that fit it are kept, never fewer than `keep_recent_turns`. |
+| `history.summarize_model` | `memory.summarize_model` |
+| `context.clear_tool_results.trigger: N` | `memory.in_turn_clear_at`, a share of the window (0.85) |
+| `clear_tool_results.keep_last`, `step` | Fixed: the last three turns stay, and turns clear three at a time. |
+| `clear_tool_results.min_chars`, `keep_tools` | `memory.min_chars`, `memory.keep_tools`, which now spare results from masking as well |
+
+**A model without `context_window` keeps memory in full and clears nothing.**
+Add `context_window` to each model whose agents should be compacted. To mask
+sooner than a `keep: masked` agent did by default, lower `compact_at` and
+`keep_recent_turns` (at least 1: the newest turn always stays whole).
+
+`HistoryPolicy` (for code that builds a `HistoryHook` itself) now takes
+`compact_at_tokens`, `compact_to_tokens`, `keep_recent_turns`, `min_chars`,
+`keep_tools` and `summarizer`; `keep` and `summarize_over` are gone. With them
+go `HistoryDef`, `ClearToolResultsDef` and `ContextDef`.
 
 ## 0.38
 
@@ -8214,118 +8320,108 @@ for the switch that turns it off and why you would.
   and `::test_the_adapter_and_the_hook_restore_once_between_them` (a run restores
   the gate once, whichever of the adapter and the hook gets there first).
 
-# docs/workflows/multi-turn-history.md
+# docs/workflows/memory.md
 
-# Multi-turn history
+# Memory
 
-A delegate sub-agent starts fresh every turn by default. Set `history: true` and
-its transcript is seeded from `state.kaboo_sessions.history` on the way in and
-written back at the end of the run — so it can remember across turns.
+Every agent remembers across the turns of a conversation. The host that serves
+the workflow, [kaboo-runtime](https://github.com/gl-pgege/kaboo-runtime), keeps
+each agent's memory and hands it to every run; the run sends each change back as
+it happens ([Chapter 7](../configuration/Chapter_07.md)). `memory:` on an agent
+decides how that memory is kept, and every limit in it is a share of the
+agent's model's context window.
 
 ```
 assistant_team (delegate):
-  coordinator ─▶ memo (history: true)
+  coordinator ─▶ memo (memory: compacted past 70% of a 128k window)
 ```
+
+## Give the model its context window
+
+```yaml
+models:
+  sonnet:
+    provider: bedrock
+    model_id: us.anthropic.claude-sonnet-4-5-20250929-v1:0
+    context_window: 200000      # the model's input window, in tokens
+```
+
+`context_window` is what the limits are measured against. **A model without
+one keeps its agents' memory in full and never clears anything**: no compaction
+between runs and no clearing within a run. Nothing else changes, so a workflow
+without windows behaves as if `memory:` had no limits.
 
 ## Config
 
 ```yaml
 agents:
   memo:
-    history: true
-    system_prompt: "Use the notes from previous turns when answering follow-ups."
-
-orchestrations:
-  assistant_team:
-    mode: delegate
-    entry_name: coordinator
-    connections:
-      - { agent: memo, description: "Records and recalls notes across turns" }
-
-entry: assistant_team
+    model: sonnet
+    memory:                     # or memory: true | false
+      enabled: true
+      group: null
+      compact_at: 0.7
+      compact_to: 0.5
+      keep_recent_turns: 8
+      in_turn_clear_at: 0.85
+      summarize_model: null
+      keep_tools: []
+      min_chars: 1500
 ```
 
-Full runnable project: [`examples/19_multiturn_history`](https://github.com/gl-pgege/kaboo-workflows/tree/main/examples/19_multiturn_history).
+Every field is optional; the block above is the defaults. An agent with no
+`memory:` gets them too, and remembers unless the root `memory:` is `false`.
 
-## A delegate orchestration remembers as its entry agent
+| Field | Default | Effect |
+|-------|---------|--------|
+| `enabled` | `true` | Whether the agent remembers at all. `false` starts it fresh every turn. `memory: false` is short for `{enabled: false}`, `memory: true` for the defaults. |
+| `group` | the agent's path | A shared bucket: agents naming the same group read and write one memory. |
+| `compact_at` | `0.7` | Between runs, once the memory passes this share of the window, it is compacted. |
+| `compact_to` | `0.5` | With a `summarize_model`, a compacted memory still over this share has its oldest turns summarised until it fits. |
+| `keep_recent_turns` | `8` | The newest turns, never masked or summarised. At least 1. |
+| `in_turn_clear_at` | `0.85` | Within a run, once what the model is sent passes this share, old tool results are cleared from the copy sent ([Chapter 8](../configuration/Chapter_08.md#clearing-old-tool-results)). |
+| `summarize_model` | none | A model under `models:` that writes the summary. Without one, compaction only masks. |
+| `keep_tools` | `[]` | Tools whose results are never cleared or masked. A delegate's report never is either. |
+| `min_chars` | `1500` | Results shorter than this many characters are never cleared or masked. |
 
-A delegate orchestration runs a fork of its `entry_name` agent under the
-orchestration's own name. That fork reads and writes the transcript its entry
-agent's `history:` names, so `analyze_sql` below shares `sql_analyst`'s `sql`
-group, exactly as `sql_analyst` would if it were connected directly:
+`0 < compact_to < compact_at <= 1` and `0 < in_turn_clear_at <= 1`, and
+`summarize_model` must name a model under `models:`; all are checked when the
+config loads. The root key `memory: true | false` (default `true`) decides
+whether agents without their own `memory:` remember. The entry agent always
+does.
 
-```yaml
-agents:
-  sql_analyst:
-    history: {group: sql}
+Tokens are estimated at four characters each, system prompt plus messages. An
+image or document counts as 1,600 tokens whatever its size, and the
+`structuredContent` strands keeps beside an MCP tool's result is not counted,
+since no model is sent it. A turn is one call of the agent: everything from the
+message that asked it to its final reply.
 
-orchestrations:
-  analyze_sql:
-    mode: delegate
-    entry_name: sql_analyst
-    connections:
-      - { agent: query_runner, description: "Runs a SQL query" }
-  team:
-    mode: delegate
-    entry_name: coordinator
-    connections:
-      - { agent: analyze_sql, description: "Answers questions with SQL" }
-```
-
-A fork whose entry agent has history off gets nothing, and the entry
-orchestration never does: its transcript is the chat.
-
-## Keeping a masked memory
+## Compaction between runs
 
 A remembering agent replays everything it ever did on every later turn,
-including tool results its reports have long since summarised.
-`keep: masked` writes back a lighter copy:
+including tool results its reports have long since summarised. When a run
+finishes and the agent's memory is over `compact_at` of the window, the memory
+the host keeps is replaced by a compacted copy in two steps.
 
-```yaml
-agents:
-  sql_analyst:
-    history: {group: sql, keep: masked}
+**1. Masking.** Every finished turn except the newest `keep_recent_turns` keeps
+its brief, its text, its tool calls and its final report; it loses its
+reasoning and the `structuredContent` copy of an MCP tool's result, and each
+tool result becomes
+
+```text
+Result cleared (warehouse___run_query, queryExecutionId=8f3c): call it again to see it.
 ```
 
-Each finished call keeps its brief, its text, its tool calls and its final
-report; it loses its reasoning and the `structuredContent` copy strands keeps of
-an MCP tool's result, and each tool result becomes
-`Result cleared (<tool>[, <id>=<value>…]): call it again to see it.` A result
-survives when it is shorter than the agent's `context.clear_tool_results.min_chars`
-(1500 without one), when its tool is in that block's `keep_tools`, or when it is
-a delegate's report.
+naming the tool and up to ten ids found in the result, so the agent can fetch
+again what it needs. A result survives when it is shorter than `min_chars`,
+when its tool is in `keep_tools`, or when it is a delegate's report.
 
-- **Only the written-back copy is masked.** Within the run the agent keeps its
-  whole transcript, so a second call in the same run still sees everything.
-- **A call paused on an interrupt is written back whole.** It has not finished;
-  the resume needs every result.
-- **A memory stored in full is masked when the agent loads it**, so switching an
-  agent to `masked` takes effect on its existing memory.
-
-`keep: full`, the default, writes back exactly what was captured.
-
-## A summary backstop
-
-Masking still grows with every call. `summarize_over` caps it:
-
-```yaml
-models:
-  cheap: {provider: bedrock, model_id: us.anthropic.claude-haiku-4-5-20251001-v1:0}
-
-agents:
-  sql_analyst:
-    history:
-      group: sql
-      keep: masked
-      summarize_over: 20000       # estimated tokens, four characters each
-      summarize_model: cheap
-```
-
-When the masked memory still exceeds `summarize_over`, `summarize_model` condenses
-its oldest calls into one leading pair: a user message, `Summary of your earlier
-work in this conversation`, and the summary. The newest calls that fit three
-quarters of the budget stay as they were, and so does a paused call. The
-summariser is told to keep IDs, decisions, exact figures and open issues.
+**2. Summary.** With a `summarize_model`, a masked memory still over
+`compact_to` has its oldest turns condensed into one leading pair: a user
+message, `Summary of your earlier work in this conversation`, and the summary.
+The newest turns that fit `compact_to` stay as they were, never fewer than
+`keep_recent_turns`. The summariser is told to keep IDs, decisions, exact
+figures and open issues.
 
 Anything a report marks to keep goes in verbatim. A block of the final report
 that opens with a `To remember` heading or line runs to the next heading of the
@@ -8341,16 +8437,114 @@ Revenue for 2024 was $42.1M.
 - Query `8f3c` is the one the finance team signed off.
 ```
 
-The summary is written while the run goes on. The agent returns to its caller
-at once, with the masked memory in place, and the run waits for the summary
-only when it writes the history back: up to 20 seconds, after which it keeps
-the masked memory and cancels the summary. A summary written from an older
-copy, because the agent was called again in the same run, is cancelled too.
+- **Under `compact_at`, nothing changes.** The memory stays exactly as the
+  agent left it, so a short conversation is never masked.
+- **Only the kept copy is compacted.** Within the run the agent keeps its whole
+  transcript, so a second call in the same run still sees everything.
+- **A paused run is never compacted.** A run waiting on an approval or a
+  question resumes from exactly what it had, and a turn with an unanswered tool
+  call is always kept whole.
+- **The summary never holds the run up for long.** It is written while the run
+  goes on: the agent returns to its caller at once, with the masked memory in
+  place, and the run waits for the summary only as it finishes, for up to 20
+  seconds, after which it keeps the masked memory. A summary written from an
+  older copy, because the agent was called again in the same run, is cancelled.
+  If summarising fails, or the summariser takes longer than 60 seconds, the
+  masked memory is kept and a warning is logged.
 
-If summarising fails, or the summariser takes longer than 60 seconds, the
-masked memory is written back as it is and a warning is logged.
-`summarize_over` requires `keep: masked`, and `summarize_model` must name a
-model under `models:`; both are checked when the config loads.
+## Clearing within a run
+
+An agent working through many tool calls resends every earlier result on every
+model call. Once the input passes `in_turn_clear_at` of the window, tool results
+older than the last three model turns are replaced by the same placeholder,
+three turns at a time so a cached prompt prefix keeps applying. `min_chars` and
+`keep_tools` spare results here too. Only the copy sent to the model changes:
+the agent's messages and the memory the host keeps hold every result. See
+[Chapter 8](../configuration/Chapter_08.md#clearing-old-tool-results).
+
+## A worked example
+
+```yaml
+models:
+  sonnet:
+    provider: bedrock
+    model_id: us.anthropic.claude-sonnet-4-5-20250929-v1:0
+    context_window: 200000
+  haiku:
+    provider: bedrock
+    model_id: us.anthropic.claude-haiku-4-5-20251001-v1:0
+
+agents:
+  coordinator:
+    model: sonnet
+    system_prompt: Delegate every data question to sql_analyst.
+  sql_analyst:
+    model: sonnet
+    mcp: [warehouse]
+    memory:
+      group: sql
+      compact_at: 0.4
+      compact_to: 0.2
+      keep_recent_turns: 4
+      summarize_model: haiku
+      keep_tools: [warehouse___get_schema]
+    system_prompt: |
+      Answer with SQL. End each report with a "To remember" list of the ids and
+      conventions a later question will need.
+
+orchestrations:
+  team:
+    mode: delegate
+    entry_name: coordinator
+    connections:
+      - { agent: sql_analyst, description: "Answers questions with SQL" }
+
+entry: team
+```
+
+With a 200,000-token window, `sql_analyst`:
+
+- within a run, clears old query results from what its model is sent once the
+  input passes 170,000 tokens (the default `in_turn_clear_at: 0.85`), never the
+  schema;
+- after a run, leaves its memory alone while it is under 80,000 tokens
+  (`compact_at: 0.4`);
+- past that, masks every turn but the newest four, and if the masked memory is
+  still over 40,000 tokens (`compact_to: 0.2`), has `haiku` summarise the
+  oldest turns, carrying every `To remember` list into the summary word for word.
+
+`coordinator`, with no `memory:`, remembers with the defaults: compaction past
+140,000 tokens, masking only, since it names no `summarize_model`.
+
+Full runnable project: [`examples/19_multiturn_history`](https://github.com/gl-pgege/kaboo-workflows/tree/main/examples/19_multiturn_history).
+
+## A delegate orchestration remembers as its entry agent
+
+A delegate orchestration runs a fork of its `entry_name` agent under the
+orchestration's own name. That fork reads and writes the memory its entry
+agent's `memory:` names, with the same limits, so `analyze_sql` below shares
+`sql_analyst`'s `sql` group, exactly as `sql_analyst` would if it were connected
+directly:
+
+```yaml
+agents:
+  sql_analyst:
+    memory: {group: sql}
+
+orchestrations:
+  analyze_sql:
+    mode: delegate
+    entry_name: sql_analyst
+    connections:
+      - { agent: query_runner, description: "Runs a SQL query" }
+  team:
+    mode: delegate
+    entry_name: coordinator
+    connections:
+      - { agent: analyze_sql, description: "Answers questions with SQL" }
+```
+
+A fork whose entry agent has memory off gets nothing.
 
 ## Loaded memory is cached on Bedrock
 
@@ -8360,7 +8554,7 @@ model turn of the call reads the memory from Bedrock's prompt cache. If turning
 foreign calls into notes leaves the cache point opening a message, it moves to
 the end of the message before, since Bedrock rejects a cache point with nothing
 before it. A model with its own `cache_config` is left alone, since strands then
-places its cache points itself. Cache points are never written back.
+places its cache points itself. Cache points are never kept in memory.
 
 `cache_config` caches the whole conversation instead: strands puts the cache
 point at the end of the latest user message on every request, so each turn of
@@ -8390,53 +8584,32 @@ and the share of the prompt read from the cache is
 
 ## What the model is sent is not what is stored
 
-A transcript can hold calls to tools the agent about to run does not have — a
+A memory can hold calls to tools the agent about to run does not have — a
 shared group's other agents, or an earlier version of the workflow. The model is
-sent those as short notes, and an agent with `context.clear_tool_results` is sent
-its older tool results cleared; see
-[Chapter 8](../configuration/Chapter_08.md#what-the-model-is-sent-context). Both
-change only what the model is sent. The chat the client stores and the history
-written back keep the original calls.
-
-## The client owns storage
-
-kaboo enriches the data structure; it does **not** choose your datastore. The
-captured transcript leaves in the run's closing `STATE_DELTA`, under
-`kaboo_sessions.history`, and the client sends it back on the next turn. For
-turnkey persistence (in-memory or Postgres `ThreadStore`s behind a CopilotKit
-runtime), use [kaboo-runtime](https://github.com/gl-pgege/kaboo-runtime), which
-also keeps the key from the browser.
-
-## The state channel carries more than history
-
-`kaboo_sessions` carries the paused checkpoint of a run waiting on the person
-too, under `paused`, for the same reason: the run is stateless, so anything the
-conversation accumulates has to arrive with the turn. That is what lets an
-approval or a question survive a restart — see
-[human-in-the-loop](human-in-the-loop.md#a-pause-outlives-the-process-that-opened-it).
-
-Together, they are the reason a server can rebuild its agents per run and
-still be indistinguishable from one that kept them: a session holds behaviour,
-the state channel holds memory.
+sent those as short notes, and old tool results past `in_turn_clear_at` cleared;
+see [Chapter 8](../configuration/Chapter_08.md#what-the-model-is-sent). Both
+change only what the model is sent. The chat the client stores and the memory
+the host keeps hold the original calls.
 
 ## Run
 
 ```bash
-OPENROUTER_API_KEY=... uv run kaboo-serve examples/19_multiturn_history/config.yaml
+uv run kaboo-serve examples/19_multiturn_history/config.yaml
 ```
 
 ## Proven by
 
 - `tests/e2e/test_cross_cutting.py::test_subagent_history_round_trips_and_accumulates`
   (turn 2 is seeded from turn 1 and grows).
-- `tests/e2e/test_cross_cutting.py::test_history_disabled_sub_agent_does_not_persist`
-  (the stateless-by-default contrast).
+- `tests/e2e/test_cross_cutting.py::test_every_agent_remembers_by_default` and
+  `::test_memory_false_sub_agents_do_not_persist` (the default, and `memory: false`).
 - `tests/e2e/test_cross_cutting.py::test_a_forked_delegate_entry_remembers_through_its_entry_agents_group`
   (a fork remembers through its entry agent's group).
-- `tests/e2e/test_cross_cutting.py::test_a_masked_sub_agent_writes_back_a_paused_call_whole_and_a_finished_one_masked`
-  and `tests/runtime/test_masked_history.py` (masking on write-back and on load).
-- `tests/e2e/test_cross_cutting.py::test_a_memory_over_summarize_over_is_written_back_with_its_oldest_calls_summarised`
-  and `tests/runtime/test_memory_summary.py` (the summary keeps ids and `To remember` blocks).
+- `tests/e2e/test_cross_cutting.py::test_a_compacted_sub_agent_keeps_a_paused_run_whole_and_masks_all_but_its_newest_call`
+  and `tests/runtime/test_masked_history.py` (masking past `compact_at`, keeping the newest turns).
+- `tests/e2e/test_cross_cutting.py::test_a_memory_past_compact_at_is_written_back_with_its_oldest_calls_summarised`
+  and `tests/runtime/test_memory_summary.py` (the summary down to `compact_to`, ids and `To remember` blocks).
+- `tests/resolve/test_history.py` (limits from the window, and no window means nothing compacted or cleared).
 - `tests/e2e/test_model_input.py` and `tests/runtime/test_memory_cache_point.py`
   (notes, the cache point, and what the client keeps).
 

@@ -4,7 +4,7 @@
 
 ---
 
-kaboo-workflows keeps no store of its own for what agents remember. The host that serves the workflow, [kaboo-runtime](https://github.com/gl-pgege/kaboo-runtime), owns every agent's memory and hands it to each run in `state.kaboo_memory`. The run sends every change back as it happens, as `kaboo.memory` events, so a stop, a crash or a lost connection never loses what happened before it. There is nothing to configure in YAML for this.
+kaboo-workflows keeps no store of its own for what agents remember. The host that serves the workflow, [kaboo-runtime](https://github.com/gl-pgege/kaboo-runtime), owns every agent's memory and hands it to each run in `state.kaboo_memory`. The run sends every change back as it happens, as `kaboo.memory` events, so a stop, a crash or a lost connection never loses what happened before it. There is no store to configure; `memory:` on an agent only decides whether it remembers and how its memory is compacted, in shares of its model's `context_window` (see [Memory](../workflows/memory.md)).
 
 Outside a host, with `load()` or `load_session()`, agents start fresh each time they are built and keep their messages only for as long as the Python objects live.
 

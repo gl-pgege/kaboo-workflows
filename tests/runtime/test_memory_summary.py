@@ -1,8 +1,9 @@
-"""A masked memory over ``summarize_over`` folds its oldest calls into a summary.
+"""A masked memory still over ``compact_to`` folds its oldest calls into a summary.
 
-The summary pair leads the memory, the newest calls that fit stay as they were,
-and every ``To remember`` block of a summarised report is carried into the
-summary verbatim. A summary that fails leaves the masked memory as it is.
+The summary pair leads the memory, the newest calls that fit ``compact_to`` stay
+as they were (never fewer than ``keep_recent_turns``), and every ``To remember``
+block of a summarised report is carried into the summary verbatim. A summary
+that fails leaves the masked memory as it is.
 
 The summary is written while the run goes on: the agent hands back at once with
 the masked memory, and the run's write-back settles the summary within a bound.
@@ -45,8 +46,8 @@ def _call(n: int, report: str) -> list[Any]:
     ]
 
 
-def _masked(messages: list[Any]) -> list[Any]:
-    return mask_transcript(messages, min_chars=1500, kept=set(), tools=set())
+def _masked(messages: list[Any], keep_recent: int = 1) -> list[Any]:
+    return mask_transcript(messages, min_chars=1500, kept=set(), tools=set(), keep_recent=keep_recent)
 
 
 def _four_calls() -> list[Any]:
@@ -79,12 +80,17 @@ class GatedModel(ScriptedModel):
 
 
 async def _hand_back(
-    messages: list[Any], summarizer: Model, *, over: int = 200
+    messages: list[Any], summarizer: Model, *, to: int = 200, keep_recent: int = 1
 ) -> tuple[HistoryExchange, HookRegistry, Agent]:
-    """Run the after-invocation capture with a summarising masked policy."""
+    """Run the after-invocation capture with a policy that always compacts, down to ``to`` tokens.
+
+    A full call is about 600 estimated tokens, a masked one about 110.
+    """
     exchange = HistoryExchange()
     set_history_exchange(exchange)
-    policy = HistoryPolicy(keep="masked", summarize_over=over, summarizer=summarizer)
+    policy = HistoryPolicy(
+        compact_at_tokens=1, compact_to_tokens=to, keep_recent_turns=keep_recent, summarizer=summarizer
+    )
     registry = HookRegistry()
     registry.add_hook(HistoryHook("k", enabled=True, policy=policy))
     agent = Agent(model=FakeModel(), callback_handler=None)
@@ -93,9 +99,11 @@ async def _hand_back(
     return exchange, registry, agent
 
 
-async def _capture(messages: list[Any], summarizer: Model, *, over: int = 200) -> list[Any]:
+async def _capture(
+    messages: list[Any], summarizer: Model, *, to: int = 200, keep_recent: int = 1
+) -> list[Any]:
     """Capture ``messages``, settle the summary, and return the memory written back."""
-    exchange, _, _ = await _hand_back(messages, summarizer, over=over)
+    exchange, _, _ = await _hand_back(messages, summarizer, to=to, keep_recent=keep_recent)
     await exchange.settle(5)
     return exchange.written_back()["k"]
 
@@ -105,7 +113,29 @@ async def test_the_oldest_calls_fold_into_a_leading_summary_pair_and_the_newest_
 
     assert memory[0] == {"role": "user", "content": [{"text": SUMMARY_BRIEF}]}
     assert memory[1] == {"role": "assistant", "content": [{"text": SUMMARY}, {"text": REMEMBER}]}
-    assert memory[2:] == _masked(_call(4, "Report 4."))
+    assert memory[2:] == _call(4, "Report 4.")
+
+
+async def test_the_newest_calls_that_fit_compact_to_are_kept() -> None:
+    summarizer = ScriptedModel(final_text=SUMMARY)
+
+    # Room for the newest call whole and one masked call before it, not two.
+    memory = await _capture(_four_calls(), summarizer, to=760)
+
+    prompt = summarizer.calls[-1][0]["content"][0]["text"]
+    assert "queryExecutionId=q-2" in prompt and "queryExecutionId=q-3" not in prompt
+    assert memory[2:] == [*_masked(_call(3, "Report 3."), keep_recent=0), *_call(4, "Report 4.")]
+
+
+async def test_a_summary_never_drops_below_keep_recent_turns() -> None:
+    summarizer = ScriptedModel(final_text=SUMMARY)
+
+    # compact_to fits no call at all, yet the newest three stay whole.
+    memory = await _capture(_four_calls(), summarizer, to=10, keep_recent=3)
+
+    prompt = summarizer.calls[-1][0]["content"][0]["text"]
+    assert "queryExecutionId=q-1" in prompt and "queryExecutionId=q-2" not in prompt
+    assert memory[2:] == [*_call(2, "Report 2."), *_call(3, "Report 3."), *_call(4, "Report 4.")]
 
 
 async def test_the_summarizer_is_sent_the_ids_and_told_to_keep_them() -> None:
@@ -141,10 +171,10 @@ async def test_a_failed_summary_writes_back_the_masked_memory() -> None:
     assert memory == _masked(_four_calls())
 
 
-async def test_a_memory_within_its_budget_is_not_summarised() -> None:
+async def test_a_masked_memory_within_compact_to_is_not_summarised() -> None:
     summarizer = ScriptedModel(final_text=SUMMARY)
 
-    memory = await _capture(_four_calls(), summarizer, over=100_000)
+    memory = await _capture(_four_calls(), summarizer, to=100_000)
 
     assert summarizer.calls == []
     assert memory == _masked(_four_calls())

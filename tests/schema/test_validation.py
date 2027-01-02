@@ -86,31 +86,102 @@ def test_graph_edge_accepts_from_to_aliases():
     assert (edge.from_agent, edge.to_agent) == ("a", "b")
 
 
-# ── HistoryDef: the summary backstop ───────────────────────────────────────
+# ── MemoryDef: shares of the model's context window ────────────────────────
+
+
+def test_memory_defaults():
+    from kaboo_workflows.config.schema import MemoryDef
+
+    memory = MemoryDef()
+
+    assert memory.model_dump() == {
+        "enabled": True,
+        "group": None,
+        "compact_at": 0.7,
+        "compact_to": 0.5,
+        "keep_recent_turns": 8,
+        "in_turn_clear_at": 0.85,
+        "summarize_model": None,
+        "keep_tools": [],
+        "min_chars": 1500,
+    }
 
 
 @pytest.mark.parametrize(
-    ("history", "missing"),
+    ("memory", "field"),
     [
-        pytest.param({"keep": "masked", "summarize_over": 5000}, "summarize_model", id="no-model"),
-        pytest.param(
-            {"summarize_over": 5000, "summarize_model": "cheap"}, "keep", id="full-history"
-        ),
+        pytest.param({"compact_at": 0}, "compact_at", id="compact_at-zero"),
+        pytest.param({"compact_at": 1.2}, "compact_at", id="compact_at-over-one"),
+        pytest.param({"compact_to": 0}, "compact_to", id="compact_to-zero"),
+        pytest.param({"compact_to": 0.7}, "compact_to", id="compact_to-equal"),
+        pytest.param({"compact_at": 0.4, "compact_to": 0.5}, "compact_to", id="compact_to-above"),
+        pytest.param({"in_turn_clear_at": 0}, "in_turn_clear_at", id="in_turn-zero"),
+        pytest.param({"in_turn_clear_at": 1.01}, "in_turn_clear_at", id="in_turn-over-one"),
+        pytest.param({"keep_recent_turns": 0}, "keep_recent_turns", id="keep_recent-zero"),
+        pytest.param({"min_chars": -1}, "min_chars", id="min_chars-negative"),
+        pytest.param({"keep": "masked"}, "keep", id="unknown-field"),
     ],
 )
-def test_summarize_over_needs_a_masked_history_and_a_model(history, missing):
-    from kaboo_workflows.config.schema import HistoryDef
+def test_memory_rejects_out_of_range_shares(memory, field):
+    from kaboo_workflows.config.schema import MemoryDef
 
-    with pytest.raises(ValidationError, match=missing):
-        HistoryDef(**history)
+    with pytest.raises(ValidationError, match=field):
+        MemoryDef(**memory)
 
 
-def test_a_masked_history_with_a_summary_validates():
-    from kaboo_workflows.config.schema import HistoryDef
+def test_memory_accepts_whole_window_shares():
+    from kaboo_workflows.config.schema import MemoryDef
 
-    history = HistoryDef(keep="masked", summarize_over=5000, summarize_model="cheap")
+    memory = MemoryDef(compact_at=1, compact_to=0.9, in_turn_clear_at=1, keep_recent_turns=1)
 
-    assert (history.keep, history.summarize_over) == ("masked", 5000)
+    assert (memory.compact_at, memory.in_turn_clear_at) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("value", "enabled"), [(True, True), (False, False)], ids=["true", "false"]
+)
+def test_memory_shorthand(value, enabled):
+    memory = agent_def(memory=value).memory
+
+    assert memory is not None and not isinstance(memory, bool)
+    assert memory.enabled is enabled
+
+
+def test_context_window_must_be_positive():
+    from kaboo_workflows.config.schema import ModelDef
+
+    with pytest.raises(ValidationError, match="context_window"):
+        ModelDef(provider="bedrock", model_id="m", context_window=0)
+
+
+# ── history: and context: removed, and a config still setting them fails ───
+
+
+@pytest.mark.parametrize(
+    ("body", "where", "says"),
+    [
+        ("agents: {a: {}}\nentry: a\nhistory: true", "", "history: was replaced in 0.39"),
+        (
+            "agents:\n  a:\n    history: {keep: masked}\nentry: a",
+            "agents -> a",
+            "history: was replaced in 0.39",
+        ),
+        (
+            "agents:\n  a:\n    context: {clear_tool_results: {trigger: 5000}}\nentry: a",
+            "agents -> a",
+            "context: was removed in 0.39",
+        ),
+    ],
+    ids=["global-history", "agent-history", "agent-context"],
+)
+def test_old_memory_keys_fail_naming_the_replacement(body, where, says):
+    with pytest.raises(SchemaValidationError) as exc:
+        load_config(body)
+    message = str(exc.value)
+    assert f"'{where}'" in message
+    assert says in message
+    assert "memory" in message
+    assert "docs/upgrading.md#039" in message
 
 
 # ── ModelDef: a bedrock model's client_config ──────────────────────────────
