@@ -77,6 +77,14 @@ async def ensure_thread_agent(agui_agent: StrandsAgent, input_data: Any) -> Any:
     return agent
 
 
+def forget_thread_agent(agui_agent: StrandsAgent, thread_id: str) -> None:
+    """Drop the thread's cached agent, so the next one is built fresh from the thread's memory.
+
+    DEPENDS ON ag-ui-strands internal: ``_agents_by_thread``.
+    """
+    agui_agent._agents_by_thread.pop(thread_id, None)
+
+
 def get_interrupt_state(strands_agent: Any) -> Any | None:
     """Return the agent's interrupt state.
 

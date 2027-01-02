@@ -15,12 +15,16 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
-from collections.abc import Generator
+import json
+from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 from typing import Any
 
 SUMMARY_WAIT_SECONDS = 20.0
 """How long a run's write-back waits for memory summaries still being written."""
+
+_UNCHANGED: Any = object()
+"""A state :meth:`HistoryExchange.sync` leaves as it is."""
 
 _current_thread_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "kaboo_thread_id", default=None
@@ -36,39 +40,149 @@ _current_delegation_id: contextvars.ContextVar[str | None] = contextvars.Context
 )
 
 
+def json_form(messages: list[Any]) -> list[Any]:
+    """The messages as they come back from the store: through JSON, bytes encoded the way strands' sessions do.
+
+    Tuples become lists and anything JSON can't carry fails here, at capture, rather than after a restart.
+    """
+    from strands.types.session import decode_bytes_values, encode_bytes_values
+
+    return decode_bytes_values(json.loads(json.dumps(encode_bytes_values(messages))))
+
+
 @dataclass
 class HistoryExchange:
-    """Request-scoped carrier for client-driven, per-agent history.
+    """Request-scoped carrier for every agent's memory of the conversation.
 
-    ``inbound`` holds the transcripts the client sent this run (parsed from
-    ``RunAgentInput.state['kaboo_sessions']['history']``), keyed per agent bucket.
-    ``outbound`` accumulates the transcripts agents produce this run, whole, so
-    an agent called again in the same run is seeded with everything it did.
-    ``persisted`` holds the copy to write back instead, for buckets whose agent
-    keeps a masked history. :meth:`written_back` merges the three into the
-    outgoing ``STATE_SNAPSHOT`` so the client persists and replays them next
-    turn.
+    The runtime owns each agent's memory and hands it to the run (``state.kaboo_memory``, read when the run
+    started); the run sends back every change as it happens, as ``kaboo.memory`` events (:attr:`emit`), so a
+    stop, a crash or a lost connection never loses what happened before it.
 
-    One instance is created per request and shared by reference across the
-    request's tasks via :data:`_current_history`, so a sub-agent hook running
-    in a child task and the snapshot enricher running in the parent see the
-    same buffers.
+    ``inbound`` holds each agent bucket's messages at the start. ``outbound`` accumulates what agents hold
+    this run, so an agent called again in the same run is seeded with everything it did. ``saved`` is what
+    the runtime holds for each bucket, in JSON form: :meth:`sync` compares an agent's messages with it and
+    sends an append when they only grew, a replace otherwise. ``persisted`` holds the compacted copy (masked,
+    summarised) a bucket is replaced with once the run finishes; a paused run is never compacted.
 
-    ``summaries`` holds the summaries still being written, one per bucket. Until
-    :meth:`settle` applies one, its bucket hands back the masked copy already in
-    ``persisted``, so an agent returns to its caller without waiting for it.
+    One instance is created per request and shared by reference across the request's tasks via
+    :data:`_current_history`, so a sub-agent hook in a child task and the adapter see the same buffers.
+
+    ``summaries`` holds the summaries still being written, one per bucket; :meth:`settle` applies them.
     """
 
     inbound: dict[str, list[Any]] = field(default_factory=dict)
     outbound: dict[str, list[Any]] = field(default_factory=dict)
     persisted: dict[str, list[Any]] = field(default_factory=dict)
     summaries: dict[str, asyncio.Task[list[Any]]] = field(default_factory=dict)
+    saved: dict[str, list[Any]] = field(default_factory=dict)
+    """What the runtime holds for each bucket (JSON form): inbound, plus every change sent this run."""
+    interrupt_states: dict[str, dict[str, Any] | None] = field(default_factory=dict)
+    """Each bucket's pending interrupts at the start (``interruptState``)."""
+    agent_states: dict[str, dict[str, Any] | None] = field(default_factory=dict)
+    """Each bucket's own bookkeeping at the start (``agentState``)."""
+    consumed: set[str] = field(default_factory=set)
+    """Client message ids some agent has accounted for (taken in or produced)."""
+    consumed_by: dict[str, set[str]] = field(default_factory=dict)
+    """The ids each bucket accounted for, which a replace writes back whole."""
+    deliver: Callable[[Any], None] | None = None
+    """Puts an AG-UI event on the run's stream; unset outside a served run."""
+    started: bool = False
+    """Whether the run's ``RUN_STARTED`` is out: events made before it wait in :attr:`early`."""
+    early: list[Any] = field(default_factory=list)
+    """Events made before the run started (preparing the agent), delivered right after ``RUN_STARTED``."""
+
+    def put_event(self, event: Any) -> None:
+        """Put an event on the run's stream, holding it until the run has started (a stream opens with ``RUN_STARTED``)."""
+        if self.deliver is None:
+            return
+        if self.started:
+            self.deliver(event)
+        else:
+            self.early.append(event)
+
+    def open(self) -> list[Any]:
+        """The run started: hand back what waited for it, and put everything after straight on the stream."""
+        self.started = True
+        early, self.early = self.early, []
+        return early
+
+    @classmethod
+    def from_memory(cls, memories: Any) -> HistoryExchange:
+        """The exchange for the memories a run was handed (``state.kaboo_memory``: a list of agent memories)."""
+        from strands.types.session import decode_bytes_values
+
+        exchange = cls()
+        for memory in memories if isinstance(memories, list) else []:
+            if not isinstance(memory, dict) or not isinstance(memory.get("agentKey"), str):
+                continue
+            key = memory["agentKey"]
+            messages = decode_bytes_values(memory.get("messages") or [])
+            exchange.inbound[key] = messages
+            exchange.saved[key] = json_form(messages)
+            exchange.interrupt_states[key] = memory.get("interruptState")
+            exchange.agent_states[key] = memory.get("agentState")
+            ids = {i for i in memory.get("consumedMessageIds") or [] if isinstance(i, str)}
+            exchange.consumed_by[key] = ids
+            exchange.consumed.update(ids)
+        return exchange
+
+    def sync(
+        self,
+        key: str,
+        messages: list[Any],
+        *,
+        consumed: list[str] | None = None,
+        interrupt_state: Any = _UNCHANGED,
+        agent_state: Any = _UNCHANGED,
+    ) -> None:
+        """Send the runtime what changed in bucket ``key``: an append when its messages only grew, else a replace."""
+        current = json_form(messages)
+        previous = self.saved.get(key, [])
+        extra: dict[str, Any] = {}
+        mine = self.consumed_by.setdefault(key, set())
+        if consumed:
+            extra["consumedMessageIds"] = list(consumed)
+            self.consumed.update(consumed)
+            mine.update(consumed)
+        if interrupt_state is not _UNCHANGED:
+            extra["interruptState"] = interrupt_state
+        if agent_state is not _UNCHANGED:
+            extra["agentState"] = agent_state
+        if current[: len(previous)] == previous:
+            added = current[len(previous) :]
+            if not added and not extra:
+                return
+            change: dict[str, Any] = {"kind": "append", "agentKey": key, "messages": added, **extra}
+        else:
+            change = {
+                "kind": "replace",
+                "agentKey": key,
+                "memory": {
+                    "messages": current,
+                    "interruptState": extra.get("interruptState", self.interrupt_states.get(key)),
+                    "agentState": extra.get("agentState", self.agent_states.get(key)),
+                    "consumedMessageIds": sorted(mine),
+                },
+            }
+        self.saved[key] = current
+        if "interruptState" in extra:
+            self.interrupt_states[key] = extra["interruptState"]
+        if "agentState" in extra:
+            self.agent_states[key] = extra["agentState"]
+        self.send([change])
+
+    def send(self, changes: list[dict[str, Any]]) -> None:
+        """Hand changes to the runtime as a ``kaboo.memory`` event, bytes encoded for the wire."""
+        if not changes or self.deliver is None:
+            return
+        from ag_ui.core import CustomEvent
+        from ag_ui.core import EventType as AGUIEventType
+        from strands.types.session import encode_bytes_values
+
+        self.put_event(CustomEvent(type=AGUIEventType.CUSTOM, name="kaboo.memory", value={"changes": encode_bytes_values(changes)}))
 
     def written_back(self) -> dict[str, list[Any]]:
-        """Return the history to hand back: this run's buckets over the client's.
-
-        A bucket's ``persisted`` copy wins over its ``outbound`` transcript.
-        """
+        """Return each bucket's messages as the run leaves them: this run's over the start's, compacted ones over both."""
         return {**self.inbound, **self.outbound, **self.persisted}
 
     def summarize_later(self, key: str, task: asyncio.Task[list[Any]]) -> None:

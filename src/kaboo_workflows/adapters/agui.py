@@ -81,13 +81,13 @@ from kaboo_workflows.config import (
     resolve_run_clients,
     validate_raw_config,
 )
-from kaboo_workflows.config.resolvers import resolve_session_manager
 from kaboo_workflows.config.resolvers.agents import get_agent_hook_providers
+from kaboo_workflows.config.resolvers.config import _resolve_history, _resolve_history_policies
 from kaboo_workflows.hooks import (
     ForwardedPropsHook,
+    HistoryHook,
+    HistoryPolicy,
     SessionStateHook,
-    restore_paused_messages,
-    restore_session_state,
 )
 from kaboo_workflows.mcp import MCPLifecycle
 from kaboo_workflows.telemetry import init_telemetry
@@ -109,9 +109,9 @@ from ._client_tools import (
     take_browser_answers,
     waiting,
 )
-from ._entry_window import WindowOnStart
 from ._interrupts import browser_resume_entries
-from ._sessions import inbound_sessions, sessions_delta
+from ._memory import MEMORY_STATE_KEY, memory_emitter, prepare_entry
+from ._sessions import inbound_paused, sessions_delta
 from ._subagents import RunEvents, ToolOutcomes, split_subagent_messages
 
 if TYPE_CHECKING:
@@ -341,11 +341,44 @@ def _without_file_parts(input_data: RunAgentInput) -> RunAgentInput:
     return copied
 
 
+def _produced_ids(event: Any) -> list[str]:
+    """Ids of the client-visible messages an event makes: the chat's copies of what the agent says and does."""
+    ids = [
+        getattr(event, name, None)
+        for name in ("message_id", "parent_message_id", "tool_call_id")
+        if getattr(event, "type", None)
+        in (
+            AGUIEventType.TEXT_MESSAGE_START,
+            AGUIEventType.TOOL_CALL_START,
+            AGUIEventType.TOOL_CALL_RESULT,
+            AGUIEventType.REASONING_MESSAGE_START,
+        )
+    ]
+    return [value for value in ids if isinstance(value, str) and value]
+
+
+async def _finish_memory(exchange: HistoryExchange, memory_key: str | None, produced: list[str], *, compact: bool) -> None:
+    """Record what the run produced in the entry's memory, then compact every memory a finished run may.
+
+    Runs before the run's terminal event, so the host has the memory the run ended with. A paused run is
+    never compacted: it resumes from exactly what it had.
+    """
+    if memory_key is not None and produced:
+        exchange.sync(memory_key, exchange.outbound.get(memory_key, exchange.inbound.get(memory_key, [])), consumed=produced)
+    if not compact:
+        return
+    await exchange.settle()
+    for key, compacted in list(exchange.persisted.items()):
+        exchange.sync(key, compacted)
+
+
 async def _consume_run(
     agui_agent: StrandsAgent,
     input_data: RunAgentInput,
     merged: asyncio.Queue[Any],
     exchange: HistoryExchange,
+    *,
+    memory_key: str | None = None,
 ) -> None:
     """Drive one ag-ui-strands run and forward its AG-UI events onto *merged*.
 
@@ -364,9 +397,14 @@ async def _consume_run(
     ``STATE_DELTA`` (see :mod:`~kaboo_workflows.adapters._sessions`).
     """
     unresolved_tool_calls: dict[str, str] = {}
+    produced: list[str] = []
     try:
         async for agui_event in agui_agent.run(input_data):
             etype = getattr(agui_event, "type", None)
+            produced.extend(_produced_ids(agui_event))
+            if etype == AGUIEventType.RUN_ERROR:
+                # A failure the run reports as an event: memory keeps what it had, and what it produced.
+                await _finish_memory(exchange, memory_key, produced, compact=False)
             if etype == AGUIEventType.TOOL_CALL_START:
                 unresolved_tool_calls[agui_event.tool_call_id] = agui_event.tool_call_name
             elif etype == AGUIEventType.TOOL_CALL_RESULT:
@@ -377,15 +415,15 @@ async def _consume_run(
                 fold_effects(agui_event.snapshot)
 
             if _is_run_finished(agui_event):
-                await exchange.settle()
-                if (delta := sessions_delta(exchange)) is not None:
-                    await merged.put(delta)
                 parked = bridge.get_thread_agent(agui_agent, input_data.thread_id)
                 # A run waiting on a browser tool is paused too, with nothing to
                 # report but the call itself.
                 paused = getattr(getattr(agui_event, "outcome", None), "type", None) == (
                     "interrupt"
                 ) or (parked is not None and bridge.is_interrupt_active(parked))
+                await _finish_memory(exchange, memory_key, produced, compact=not paused)
+                if (delta := sessions_delta()) is not None:
+                    await merged.put(delta)
                 # A paused (interrupt) run resumes and closes its own calls, so
                 # leave them open. A truly-finished run is terminal — no result
                 # can arrive after RUN_FINISHED — so close anything strands left
@@ -395,9 +433,14 @@ async def _consume_run(
                         await merged.put(_terminal_result_event(tc_id, _ERROR_RESULT))
                     unresolved_tool_calls.clear()
             await merged.put(agui_event)
+            if etype == AGUIEventType.RUN_STARTED and not exchange.started:
+                # What preparing the agent made (memory changes, skipped calls) follows the run's start.
+                for early in exchange.open():
+                    await merged.put(early)
     except Exception as exc:
         logger.error("AG-UI agent run failed: %s", exc, exc_info=True)
         await exchange.settle(0)
+        await _finish_memory(exchange, memory_key, produced, compact=False)
         for tc_id in list(unresolved_tool_calls):
             await merged.put(_terminal_result_event(tc_id, _ERROR_RESULT))
         unresolved_tool_calls.clear()
@@ -524,13 +567,13 @@ def _add_kaboo_endpoint(
         # via contextvars.copy_context(). A raise here rejects the request.
         await _verify_inbound(auth, request)
 
-        # The conversation's sessions (see _sessions): every agent's transcript
-        # and the paused checkpoint, from the state the run carries. Agents seed
-        # from them and capture back into them, and the run writes them back as
-        # a STATE_DELTA. Set before any task is created so the run task inherits
-        # the same exchanges.
-        history, paused = inbound_sessions(input_data.state)
-        exchange = HistoryExchange(inbound=history)
+        # Every agent's memory, which the host owns and hands the run (state.kaboo_memory):
+        # agents seed from it and the run sends each change back as it happens (see
+        # _memory). The sessions keep the approvals waiting and where delegates paused.
+        # Set before any task is created so the run task inherits the same exchanges.
+        paused = inbound_paused(input_data.state)
+        state = input_data.state if isinstance(input_data.state, dict) else {}
+        exchange = HistoryExchange.from_memory(state.get(MEMORY_STATE_KEY))
         set_history_exchange(exchange)
         set_session_exchange(SessionExchange(inbound=paused, resuming=resuming))
 
@@ -582,6 +625,7 @@ def _add_kaboo_endpoint(
         browser_tools = prepare_run(input_data, session)
 
         merged: asyncio.Queue[Any] = asyncio.Queue()
+        exchange.deliver = memory_emitter(merged)
         run_events = RunEvents(
             merged, carried, subagents=not session.orchestrated, browser_tools=browser_tools
         )
@@ -609,32 +653,18 @@ def _add_kaboo_endpoint(
                 media_type=encoder.get_content_type(),
             )
 
-        if resuming and not await _prepare_resume(agui_agent, input_data, browser_answers):
-            logger.error("no resumable agent state for thread_id=%s", thread_id)
-
-            async def error_gen() -> AsyncIterator[str]:
-                yield encoder.encode(
-                    RunStartedEvent(
-                        type=AGUIEventType.RUN_STARTED,
-                        thread_id=thread_id,
-                        run_id=input_data.run_id,
-                    )
-                )
-                yield encoder.encode(
-                    RunErrorEvent(
-                        type=AGUIEventType.RUN_ERROR,
-                        message="No agent session found for resume",
-                        code="RESUME_NO_SESSION",
-                    )
-                )
-
-            await release()
-            return StreamingResponse(error_gen(), media_type=encoder.get_content_type())
-
+        # The entry agent, built fresh from its memory, with the run's new input taken in.
+        input_data = await prepare_entry(agui_agent, input_data, exchange, session.memory_key)
+        if browser_answers:
+            entry = bridge.get_thread_agent(agui_agent, thread_id)
+            input_data.resume = [
+                *(input_data.resume or []),
+                *browser_resume_entries(bridge.pending_interrupts(entry), browser_answers),
+            ]
         await equip_entry_agent(input_data, session)
 
         async def consume() -> None:
-            await _consume_run(agui_agent, input_data, merged, exchange)
+            await _consume_run(agui_agent, input_data, merged, exchange, memory_key=session.memory_key)
 
         return StreamingResponse(
             _sse_response(consume, encoder, merged, release, run_events=run_events),
@@ -654,43 +684,6 @@ def open_state_channel(
             emit=run_events.delta,
         )
     )
-
-
-async def _prepare_resume(
-    agui_agent: StrandsAgent, input_data: RunAgentInput, browser_answers: dict[str, Any]
-) -> bool:
-    """Ready the paused agent for ag-ui-strands' native resume.
-
-    A process that never ran the thread — it restarted, or another replica
-    served the turn that paused — seeds the thread's agent with the messages
-    and the paused state the checkpoint carries, because ag-ui-strands resumes
-    from the agent's own state: the same conversation a warm agent would have,
-    ending with the call the gate holds. The browser's answers to delegated agents'
-    browser tools join the resume as entries for the interrupts carrying them.
-
-    Returns:
-        ``False`` when there is no paused agent to resume.
-    """
-    thread_id = input_data.thread_id or bridge.DEFAULT_THREAD
-    strands_agent = bridge.get_thread_agent(agui_agent, thread_id)
-    cold = strands_agent is None
-    if cold:
-        try:
-            strands_agent = await bridge.ensure_thread_agent(agui_agent, input_data)
-        except Exception:
-            logger.error("could not build an agent for thread_id=%s", thread_id, exc_info=True)
-            return False
-        if not restore_paused_messages(strands_agent):
-            logger.warning("no paused conversation to resume for thread_id=%s", thread_id)
-            return False
-    if not restore_session_state(strands_agent) and cold:
-        return False
-    if browser_answers:
-        input_data.resume = [
-            *(input_data.resume or []),
-            *browser_resume_entries(bridge.pending_interrupts(strands_agent), browser_answers),
-        ]
-    return True
 
 
 def _install_reference_fetching(app_config: Any) -> None:
@@ -741,6 +734,8 @@ class AguiSession:
     #: Whether this session belongs to a single run and is closed when it ends.
     #: ``False`` for the boot-built session a fixed-config process reuses.
     transient: bool = False
+    #: The entry agent's key in the host's memory (``state.kaboo_memory``).
+    memory_key: str = ""
 
     async def aclose(self) -> None:
         """Release the session's resources: its event queue, then its MCP clients."""
@@ -802,14 +797,16 @@ def _build_session(
 
         # Every per-thread clone gets the request's forwarded props in its
         # state; per-invocation prompt/model overrides are opt-in via the root
-        # runtime.allow_invocation_overrides config flag.
+        # runtime.allow_invocation_overrides config flag. Its memory hook sends
+        # each change to the host as it happens, like every other agent's.
         runtime_def = getattr(app_config, "runtime", None)
+        memory_key, policy = entry_memory(app_config, resolved, entry_name)
         forwarded_hooks = [
             ForwardedPropsHook(
                 apply_agent_config=bool(getattr(runtime_def, "allow_invocation_overrides", False))
             ),
             ToolOutcomes(),
-            WindowOnStart(),
+            HistoryHook(memory_key, enabled=True, policy=policy),
             *forwarded_hooks,
         ]
 
@@ -835,7 +832,15 @@ def _build_session(
         orchestrated=orchestrated,
         mcp_clients=mcp_clients,
         transient=transient,
+        memory_key=entry_memory(app_config, resolved, entry_name)[0],
     )
+
+
+def entry_memory(app_config: AppConfig | None, resolved: ResolvedConfig, entry_name: str) -> tuple[str, HistoryPolicy | None]:
+    """The entry agent's memory key (its ``history.group``, or its name) and how its memory is compacted."""
+    history = _resolve_history(app_config)
+    policies = _resolve_history_policies(app_config, resolved.models)
+    return history.get(entry_name, (entry_name, True))[0], policies.get(entry_name)
 
 
 class _ConversationSessions:
@@ -1093,17 +1098,16 @@ def agent_capabilities(
 
 
 def _build_agui_config(resolved: Any) -> StrandsAgentConfig:
-    """Build the ag-ui-strands config: browser tools that wait, sessions per thread, no snapshots.
+    """Build the ag-ui-strands config: browser tools that wait, no transcript replay, no snapshots.
 
     Every browser tool the entry agent may call waits for the browser's answer
     (see :mod:`~kaboo_workflows.adapters._client_tools`), so no call is ever
     answered with a placeholder.
 
-    A conversation has exactly one identity: the AG-UI ``thread_id``. When the
-    YAML declares a global ``session_manager:``, we hand ag-ui-strands a
-    per-thread provider that resolves that def with ``session_id = thread_id``
-    (the provider is called once per thread). There is no separately-minted
-    server session id — the thread *is* the session.
+    The entry agent's history is its memory, which the host owns: the run seeds a
+    fresh agent from it (:mod:`~kaboo_workflows.adapters._memory`), so ag-ui-strands
+    never rebuilds history from the client's transcript, which carries only what the
+    chat shows.
 
     A run streams only what it adds. ``MESSAGES_SNAPSHOT``, which repeats the
     whole conversation at every step, is off: with it a response grows with the
@@ -1113,20 +1117,12 @@ def _build_agui_config(resolved: Any) -> StrandsAgentConfig:
     app_config = getattr(resolved, "app_config", None)
     entry_def = entry_agent_def(app_config) if app_config is not None else None
     behaviors = waiting(entry_def.client_tools) if entry_def is not None else {}
-    session_def = getattr(app_config, "session_manager", None) if app_config else None
-
-    provider = None
-    if session_def is not None:
-        definition = session_def
-
-        def provider(input_data: RunAgentInput) -> Any:
-            thread_id = input_data.thread_id or bridge.DEFAULT_THREAD
-            return resolve_session_manager(definition, session_id_override=thread_id)
-
+    # The entry agent's history is its memory, which the host owns and the run seeds it from
+    # (see _memory): never a replay of the client's transcript.
     return StrandsAgentConfig(
         tool_behaviors=behaviors,
-        session_manager_provider=provider,
         emit_messages_snapshot=False,
+        replay_history_into_strands=False,
     )
 
 

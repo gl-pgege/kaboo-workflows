@@ -35,7 +35,7 @@ from typing import Any, Literal, cast
 
 from strands import Agent
 from strands.hooks import HookProvider, HookRegistry
-from strands.hooks.events import AfterInvocationEvent, BeforeInvocationEvent
+from strands.hooks.events import AfterInvocationEvent, BeforeInvocationEvent, MessageAddedEvent
 from strands.models import Model
 from strands.types.content import Messages
 
@@ -69,6 +69,32 @@ _SUMMARY_INSTRUCTIONS = (
     "figure and open issue, writing IDs and figures exactly as they appear. Leave out "
     "greetings, repetition and reasoning that led nowhere. Reply with the summary alone."
 )
+
+
+def interrupt_state_of(agent: Any) -> dict[str, Any] | None:
+    """What the agent waits on (its pending interrupts), or ``None`` when nothing does."""
+    state = getattr(agent, "_interrupt_state", None)
+    if state is None or not (getattr(state, "activated", False) or getattr(state, "interrupts", None)):
+        return None
+    try:
+        return cast("dict[str, Any]", state.to_dict())
+    except Exception:
+        logger.exception("could not capture the agent's interrupt state")
+        return None
+
+
+def agent_state_of(agent: Any) -> dict[str, Any] | None:
+    """The agent's own per-conversation bookkeeping (``agent.state``), or ``None`` when empty."""
+    state = getattr(agent, "state", None)
+    getter = getattr(state, "get", None)
+    if getter is None:
+        return None
+    try:
+        values = getter()
+    except Exception:
+        logger.exception("could not capture the agent's state")
+        return None
+    return dict(values) if values else None
 
 
 @dataclass(frozen=True)
@@ -126,6 +152,7 @@ class HistoryHook(HookProvider):
         only then does it call a model.
         """
         registry.add_callback(BeforeInvocationEvent, self._on_before)
+        registry.add_callback(MessageAddedEvent, self._on_message)
         if self._policy.keep == "masked" and self._policy.summarize_over is not None:
             registry.add_callback(AfterInvocationEvent, self._on_after_summarizing)
         else:
@@ -185,8 +212,6 @@ class HistoryHook(HookProvider):
         if seed is None:
             source = "inbound"
             seed = exchange.inbound.get(self._key)
-            if seed and self._policy.keep == "masked":
-                seed = self._mask(seed, event.agent)
         event.agent.messages = (
             cast("Messages", copy.deepcopy(strip_cache_points(seed))) if seed else []
         )
@@ -201,14 +226,24 @@ class HistoryHook(HookProvider):
             len(event.agent.messages),
         )
 
-    def _on_after(self, event: AfterInvocationEvent) -> None:
-        """Capture ``agent.messages`` back into the outbound buffer.
+    def _on_message(self, event: MessageAddedEvent) -> None:
+        """Send the runtime each message as the agent adds it, so nothing before a stop or crash is lost."""
+        if not self._enabled:
+            return
+        exchange = get_history_exchange()
+        if exchange is None:
+            return
+        messages = strip_cache_points(cast("list[dict[str, Any]]", list(event.agent.messages)))
+        exchange.outbound[self._key] = messages
+        exchange.sync(self._key, messages)
 
-        Runs after the agent's ``conversation_manager`` has applied any
-        sliding-window trim or summarization, so the reduced transcript is what
-        persists to the client. A masked agent also records the masked copy the
-        client is sent instead. Cache points never persist. No-op when history
-        is disabled.
+    def _on_after(self, event: AfterInvocationEvent) -> None:
+        """Capture ``agent.messages`` back into the outbound buffer and the runtime's memory.
+
+        Also sends what the agent waits on (its interrupt state) and its own bookkeeping
+        (``agent.state``), so the next run, in any process, starts exactly where this one left off.
+        A masked agent records the compacted copy its memory is replaced with once the run
+        finishes. Cache points never persist. No-op when history is disabled.
         """
         if not self._enabled:
             return
@@ -217,6 +252,12 @@ class HistoryHook(HookProvider):
             return
         captured: list[Any] = list(event.agent.messages)
         exchange.outbound[self._key] = strip_cache_points(captured)
+        exchange.sync(
+            self._key,
+            exchange.outbound[self._key],
+            interrupt_state=interrupt_state_of(event.agent),
+            agent_state=agent_state_of(event.agent),
+        )
         if self._policy.keep == "masked":
             exchange.persisted[self._key] = self._mask(exchange.outbound[self._key], event.agent)
         else:

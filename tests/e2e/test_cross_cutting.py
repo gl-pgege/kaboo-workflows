@@ -108,14 +108,16 @@ async def test_approval_survives_a_restart_of_the_service() -> None:
     assert interrupt_id
 
     persisted = r1.state()
-    assert persisted["kaboo_sessions"]["paused"]["interrupt_state"]["activated"] is True
     paused_call_id = r1.of_type(AGUIEventType.TOOL_CALL_START)[0].tool_call_id
-    # The checkpoint holds the agent's own conversation, ending on the call the
-    # gate holds: what the next process resumes from, not a transcript rebuild.
-    paused_messages = persisted["kaboo_sessions"]["paused"]["messages"]
-    assert paused_messages[0]["role"] == "user"
-    assert paused_messages[-1]["role"] == "assistant"
-    assert any("toolUse" in block for block in paused_messages[-1]["content"])
+    # The agent's memory, which the host keeps, holds the gate and the agent's own
+    # conversation ending on the call it holds: what the next process resumes from.
+    (memory,) = persisted["kaboo_memory"]
+    assert memory["interruptState"]["activated"] is True
+    assert memory["messages"][0]["role"] == "user"
+    assert memory["messages"][-1]["role"] == "assistant"
+    assert any("toolUse" in block for block in memory["messages"][-1]["content"])
+    # The approval the host matches the person's decision against.
+    assert persisted["kaboo_sessions"]["approvals"]
 
     restarted = Pipeline(str(CONFIGS / "interrupt_plain.yaml"))
     r2 = await restarted.turn(
@@ -138,9 +140,11 @@ async def test_approval_survives_a_restart_of_the_service() -> None:
     assert [r.tool_call_id for r in results] == [paused_call_id]
     assert "submitted" in results[0].content
 
-    # And the answered gate is spent, not replayed into the next turn.
-    resumed_state = r2.state()["kaboo_sessions"]["paused"]["interrupt_state"]
-    assert interrupt_id not in resumed_state["interrupts"]
+    # And the answered gate is spent, not replayed into the next turn: the memory
+    # waits on nothing, and no approval is left for the host to match.
+    (memory,) = r2.memory
+    assert memory["interruptState"] is None
+    assert not r2.state().get("kaboo_sessions", {}).get("approvals")
 
     # Note: the final assistant text is not asserted here. Each Pipeline builds
     # its own ScriptedModel, and the fake picks its action by call index, so the

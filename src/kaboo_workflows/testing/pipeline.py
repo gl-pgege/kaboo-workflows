@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import jsonpatch
+from strands.types.session import decode_bytes_values
 from ag_ui.core import (
     AssistantMessage,
     FunctionCall,
@@ -42,19 +43,50 @@ from .._context import (
 from ..adapters import _strands_bridge as bridge
 from ..adapters._a2ui_actions import take_a2ui_action
 from ..adapters._client_tools import equip_entry_agent, prepare_run, take_browser_answers
-from ..adapters._sessions import inbound_sessions
+from ..adapters._interrupts import browser_resume_entries
+from ..adapters._memory import MEMORY_EVENT, MEMORY_STATE_KEY, memory_emitter, prepare_entry
+from ..adapters._sessions import inbound_paused
 from ..adapters._subagents import RunEvents, fold_subagents, split_subagent_messages
 from ..adapters.agui import (
     _consume_run,
     _ConversationSessions,
     _make_session_resolver,
     _parse_references,
-    _prepare_resume,
+    _without_file_parts,
     open_state_channel,
 )
 from ..config import ConfigInput, parse_config_sources, resolve_infra, validate_raw_config
 
 _DONE = bridge.STREAM_DONE
+
+
+def apply_memory_changes(memories: list[dict[str, Any]], changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every agent's memory after a run's ``kaboo.memory`` changes, as a host keeps it (kaboo-runtime's rules)."""
+    by_key = {memory["agentKey"]: copy.deepcopy(memory) for memory in memories}
+    for change in changes:
+        key = change["agentKey"]
+        current = by_key.get(key) or {
+            "agentKey": key,
+            "version": 0,
+            "messages": [],
+            "interruptState": None,
+            "agentState": None,
+            "consumedMessageIds": [],
+        }
+        if change["kind"] == "replace":
+            updated = {"agentKey": key, **copy.deepcopy(change["memory"])}
+        else:
+            updated = dict(current)
+            updated["messages"] = [*current["messages"], *copy.deepcopy(change.get("messages") or [])]
+            seen = list(current["consumedMessageIds"])
+            seen += [i for i in change.get("consumedMessageIds") or [] if i not in seen]
+            updated["consumedMessageIds"] = seen
+            for name in ("interruptState", "agentState"):
+                if name in change:
+                    updated[name] = copy.deepcopy(change[name])
+        updated["version"] = current["version"] + 1
+        by_key[key] = updated
+    return [by_key[key] for key in sorted(by_key)]
 
 
 @dataclass
@@ -76,6 +108,10 @@ class TurnResult:
     exchange: HistoryExchange = field(default_factory=HistoryExchange)
     usage_by_run: dict[str, dict[str, int]] = field(default_factory=dict)
     sent: list[Any] = field(default_factory=list)
+    memory: list[dict[str, Any]] = field(default_factory=list)
+    """Every agent's memory after the run, as the host keeps it (``kaboo.memory`` changes applied)."""
+    memory_changes: list[dict[str, Any]] = field(default_factory=list)
+    """The memory changes the run sent, in order."""
 
     def types(self) -> list[str]:
         """Return the AG-UI event types, in order.
@@ -207,6 +243,8 @@ class TurnResult:
             elif event.type == AGUIEventType.STATE_DELTA:
                 delta = event.model_dump(by_alias=True, exclude_none=True)["delta"]
                 state = jsonpatch.apply_patch(state, delta)
+        # A host hands the next run every agent's memory with the state.
+        state[MEMORY_STATE_KEY] = copy.deepcopy(self.memory)
         return state
 
     def group_ids(self) -> list[str]:
@@ -282,6 +320,8 @@ class Pipeline:
         self.infra.mcp_lifecycle.start(pin_clients=session_config_key is None)
         self._events: dict[str, list[Any]] = {}
         self._usage_by_run: dict[str, dict[str, int]] = {}
+        # The host's copy of every agent's memory, by thread: it outlives any process's agents.
+        self._memory: dict[str, list[dict[str, Any]]] = {}
         self._resolver = (
             None
             if session_config_key is None
@@ -346,16 +386,23 @@ class Pipeline:
                 thread and the state carries no gate to restore.
         """
         set_activity_context(thread_id, run_id)
-        history, paused = inbound_sessions(state)
-        exchange = HistoryExchange(inbound=history)
+        # As a host does: every agent's memory goes with the state (from the state passed, as one
+        # persisted and replayed, or from this pipeline's copy of the thread).
+        sent_state = dict(state or {})
+        memories = sent_state.get(MEMORY_STATE_KEY)
+        if not isinstance(memories, list):
+            memories = copy.deepcopy(self._memory.get(thread_id, []))
+        sent_state[MEMORY_STATE_KEY] = memories
+        paused = inbound_paused(sent_state)
+        exchange = HistoryExchange.from_memory(memories)
         set_history_exchange(exchange)
 
         if messages is None:
-            messages = [UserMessage(id="m1", role="user", content=message or "")]
+            messages = [UserMessage(id=f"m-{run_id}", role="user", content=message or "")]
         input_data = RunAgentInput(
             thread_id=thread_id,
             run_id=run_id,
-            state=state or {},
+            state=sent_state,
             messages=messages,
             tools=tools or [],
             context=context or [],
@@ -371,11 +418,13 @@ class Pipeline:
         )
         set_forwarded_props(forwarded_props or {})
         set_references(_parse_references(input_data))
+        input_data = _without_file_parts(input_data)
 
         session = self._resolve_session(input_data)
         agui = session.agui_agent
         browser_tools = prepare_run(input_data, session)
         merged: asyncio.Queue[Any] = asyncio.Queue()
+        exchange.deliver = memory_emitter(merged)
         run_events = RunEvents(
             merged, carried, subagents=not session.orchestrated, browser_tools=browser_tools
         )
@@ -384,25 +433,34 @@ class Pipeline:
         open_state_channel(input_data, session, run_events)
 
         try:
-            if (resume or browser_answers) and not session.orchestrated:
-                # Mirror kaboo_endpoint: ready the paused agent, then hand the
-                # resume to ag-ui-strands as it came.
-                if not await _prepare_resume(agui, input_data, browser_answers):
-                    # The endpoint answers RUN_ERROR / RESUME_NO_SESSION here;
-                    # in-process the equivalent is refusing to drive the run.
-                    raise LookupError("no resumable agent state for thread")
+            if not session.orchestrated:
+                # Mirror kaboo_endpoint: the entry agent, built fresh from its memory.
+                input_data = await prepare_entry(agui, input_data, exchange, session.memory_key)
+                if browser_answers:
+                    entry = bridge.get_thread_agent(agui, thread_id)
+                    input_data.resume = [
+                        *(input_data.resume or []),
+                        *browser_resume_entries(bridge.pending_interrupts(entry), browser_answers),
+                    ]
             await equip_entry_agent(input_data, session)
-            await _consume_run(agui, input_data, merged, exchange)
+            await _consume_run(agui, input_data, merged, exchange, memory_key=session.memory_key)
         finally:
             session.event_queue.forward_to(None)
             if session.transient:
                 await session.aclose()
 
         events: list[Any] = []
+        changes: list[dict[str, Any]] = []
         while not merged.empty():
             item = merged.get_nowait()
-            if item is not _DONE:
-                events.extend(run_events.emit(item))
+            if item is _DONE:
+                continue
+            # Memory changes go to the host, never to a client.
+            if getattr(item, "type", None) == AGUIEventType.CUSTOM and getattr(item, "name", None) == MEMORY_EVENT:
+                changes.extend(decode_bytes_values(item.value["changes"]))
+                continue
+            events.extend(run_events.emit(item))
+        self._memory[thread_id] = apply_memory_changes(memories, changes)
         conversation = self._events.setdefault(thread_id, [])
         conversation.extend(events)
         for finished in (e for e in events if e.type == AGUIEventType.RUN_FINISHED):
@@ -418,6 +476,8 @@ class Pipeline:
             exchange=exchange,
             usage_by_run=dict(self._usage_by_run),
             sent=sent,
+            memory=copy.deepcopy(self._memory[thread_id]),
+            memory_changes=changes,
         )
 
     def forget(self, thread_id: str) -> None:

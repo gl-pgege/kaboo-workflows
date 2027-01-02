@@ -14,20 +14,18 @@ from typing import Any, cast
 
 import pytest
 from ag_ui.core import (
-    AssistantMessage,
-    FunctionCall,
     ResumeEntry,
     RunAgentInput,
-    ToolCall,
-    ToolMessage,
     UserMessage,
 )
 from ag_ui.core import EventType as AGUIEventType
 from fastapi import FastAPI
+from strands.types.session import decode_bytes_values
 
 from kaboo_workflows.adapters.agui import _add_kaboo_endpoint, _build_session
 from kaboo_workflows.config import parse_config_sources, resolve_infra, validate_raw_config
 from kaboo_workflows.testing import Pipeline
+from kaboo_workflows.testing.pipeline import apply_memory_changes
 from tests.fakes.gated_tools import CALLS
 
 CONFIGS = Path(__file__).parent / "configs"
@@ -194,12 +192,16 @@ async def _post(endpoint: Any, input_data: RunAgentInput) -> list[dict[str, Any]
 
 
 def _input(
-    run_id: str, messages: list[Any], resume: list[ResumeEntry] | None = None
+    run_id: str,
+    messages: list[Any],
+    resume: list[ResumeEntry] | None = None,
+    memory: list[dict[str, Any]] | None = None,
 ) -> RunAgentInput:
     return RunAgentInput(
         thread_id="s1",
         run_id=run_id,
-        state={},
+        # As a host hands it: every agent's memory.
+        state={"kaboo_memory": memory or []},
         messages=messages,
         tools=[],
         context=[],
@@ -208,51 +210,50 @@ def _input(
     )
 
 
-async def test_a_message_sent_while_a_request_waits_skips_it_then_runs_as_a_new_turn() -> None:
-    """The client cancels the open request first, then sends the message as its own run."""
+def _remember(memory: list[dict[str, Any]], events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The memory a host keeps after a run: its ``kaboo.memory`` changes applied."""
+    changes = [
+        change
+        for event in events
+        if event["type"] == "CUSTOM" and event["name"] == "kaboo.memory"
+        for change in event["value"]["changes"]
+    ]
+    return apply_memory_changes(memory, decode_bytes_values(changes))
+
+
+async def test_a_message_sent_while_a_request_waits_skips_it_in_the_same_run() -> None:
+    """The server closes what was waiting and handles the message, as one run: the client cancels nothing first."""
     app_config = validate_raw_config(parse_config_sources(GATE))
     session = _build_session(app_config, resolve_infra(app_config))
     app = FastAPI()
     _add_kaboo_endpoint(app, lambda _input: session, "/invocations")
     endpoint = cast("Any", app.routes[-1]).endpoint
-    asked = UserMessage(id="m1", role="user", content="file it")
 
-    first = await _post(endpoint, _input("r1", [asked]))
+    first = await _post(endpoint, _input("r1", [UserMessage(id="m1", role="user", content="file it")]))
+    memory = _remember([], first)
     paused_call = next(e for e in first if e["type"] == "TOOL_CALL_START")["toolCallId"]
-    gate_id = next(e for e in first if e["type"] == "RUN_FINISHED")["outcome"]["interrupts"][0][
-        "id"
-    ]
-    call = AssistantMessage(
-        id="a1",
-        role="assistant",
-        tool_calls=[
-            ToolCall(
-                id=paused_call,
-                type="function",
-                function=FunctionCall(name="submit_report", arguments='{"title": "Q3 draft"}'),
-            )
-        ],
-    )
-
-    skip = await _post(
-        endpoint,
-        _input("r2", [asked, call], [ResumeEntry(interrupt_id=gate_id, status="cancelled")]),
-    )
-    closed = [e for e in skip if e["type"] == "TOOL_CALL_RESULT" and e["toolCallId"] == paused_call]
-    assert not [e for e in skip if e["type"] == "RUN_ERROR"]
-    assert len(closed) == 1 and "Skipped" in closed[0]["content"]
+    gate_id = next(e for e in first if e["type"] == "RUN_FINISHED")["outcome"]["interrupts"][0]["id"]
 
     message = UserMessage(id="m2", role="user", content="actually, file the final one")
-    skipped = {
-        "id": "t1",
-        "role": "tool",
-        "toolCallId": paused_call,
-        "content": closed[0]["content"],
-    }
-    turn = await _post(
-        endpoint,
-        _input("r3", [asked, call, ToolMessage.model_validate(skipped), message]),
-    )
+    turn = await _post(endpoint, _input("r2", [message], memory=memory))
+
     assert not [e for e in turn if e["type"] == "RUN_ERROR"]
+    types = [e["type"] for e in turn]
+    assert types[0] == "RUN_STARTED"
+    closed = [e for e in turn if e["type"] == "TOOL_CALL_RESULT" and e["toolCallId"] == paused_call]
+    assert len(closed) == 1 and "Skipped" in closed[0]["content"]
+    skipped = [e for e in turn if e["type"] == "CUSTOM" and e["name"] == "kaboo.skipped"]
+    assert skipped and skipped[0]["value"]["interruptIds"] == [gate_id]
     assert "".join(e["delta"] for e in turn if e["type"] == "TEXT_MESSAGE_CONTENT")
     assert CALLS == []
+
+    # The skip is in the agent's memory, before the message it made way for.
+    (assistant,) = _remember(memory, turn)
+    assert assistant["interruptState"] is None
+    texts = [
+        block.get("text") or (block.get("toolResult") or {}).get("content", [{}])[0].get("text")
+        for entry in assistant["messages"]
+        for block in entry["content"]
+    ]
+    skip_at = next(i for i, text in enumerate(texts) if text and "Skipped" in text)
+    assert texts.index("actually, file the final one") > skip_at
