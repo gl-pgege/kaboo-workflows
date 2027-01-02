@@ -110,6 +110,12 @@ async def test_approval_survives_a_restart_of_the_service() -> None:
     persisted = r1.state()
     assert persisted["kaboo_sessions"]["paused"]["interrupt_state"]["activated"] is True
     paused_call_id = r1.of_type(AGUIEventType.TOOL_CALL_START)[0].tool_call_id
+    # The checkpoint holds the agent's own conversation, ending on the call the
+    # gate holds: what the next process resumes from, not a transcript rebuild.
+    paused_messages = persisted["kaboo_sessions"]["paused"]["messages"]
+    assert paused_messages[0]["role"] == "user"
+    assert paused_messages[-1]["role"] == "assistant"
+    assert any("toolUse" in block for block in paused_messages[-1]["content"])
 
     restarted = Pipeline(str(CONFIGS / "interrupt_plain.yaml"))
     r2 = await restarted.turn(

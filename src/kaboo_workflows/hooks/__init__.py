@@ -12,6 +12,7 @@ from .mcp_meta_hook import MCPCallMetaHook
 from .reference_hook import ReferenceHook
 from .session_state_hook import (
     SessionStateHook,
+    restore_paused_messages,
     restore_session_state,
     session_state_snapshot,
 )
@@ -45,6 +46,7 @@ __all__ = [
     "ToolNameSanitizer",
     "View",
     "ViewRequest",
+    "restore_paused_messages",
     "restore_session_state",
     "session_state_snapshot",
     "stop_guard_from_event",

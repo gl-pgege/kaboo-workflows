@@ -11,7 +11,12 @@ from strands.interrupt import Interrupt, PendingToolExecution, _InterruptState
 
 from kaboo_workflows._context import HistoryExchange, SessionExchange, set_session_exchange
 from kaboo_workflows.adapters._sessions import SESSIONS_KEY, inbound_sessions, sessions_delta
-from kaboo_workflows.hooks import SessionStateHook, restore_session_state, session_state_snapshot
+from kaboo_workflows.hooks import (
+    SessionStateHook,
+    restore_paused_messages,
+    restore_session_state,
+    session_state_snapshot,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -64,6 +69,15 @@ def test_a_fresh_run_leaves_the_carried_gate_behind_and_clears_it():
     assert snapshot["interrupt_state"]["activated"] is False
 
 
+_PAUSED_MESSAGES: list[dict[str, Any]] = [
+    {"role": "user", "content": [{"text": "wire 40 to acme"}]},
+    {
+        "role": "assistant",
+        "content": [{"toolUse": {"toolUseId": "call-1", "name": "wire", "input": {"amount": 40}}}],
+    },
+]
+
+
 def test_records_the_agent_so_the_snapshot_can_read_it():
     set_session_exchange(SessionExchange())
     agent = _agent()
@@ -73,9 +87,56 @@ def test_records_the_agent_so_the_snapshot_can_read_it():
     state.interrupts["int-2"] = Interrupt(id="int-2", name="approval", reason="later")
     state.activate()
     agent._interrupt_state = state
+    agent.messages = list(_PAUSED_MESSAGES)
 
-    # Serialized at snapshot time, so a gate raised mid-run is still captured.
-    assert session_state_snapshot() == {"interrupt_state": state.to_dict()}
+    # Serialized at snapshot time, so a gate raised mid-run is still captured,
+    # with the messages the agent paused with (ending on the call it holds).
+    assert session_state_snapshot() == {
+        "interrupt_state": state.to_dict(),
+        "messages": _PAUSED_MESSAGES,
+    }
+
+
+def test_a_checkpoint_without_a_pending_gate_carries_no_messages():
+    exchange = SessionExchange(inbound={"interrupt_state": _paused_state()})
+    set_session_exchange(exchange)
+    agent = _agent()
+    agent.messages = list(_PAUSED_MESSAGES)
+    SessionStateHook()._on_before_invocation(_event(agent))
+
+    snapshot = session_state_snapshot()
+    assert snapshot is not None
+    assert "messages" not in snapshot
+
+
+def test_a_cold_resume_gets_the_messages_it_paused_with():
+    set_session_exchange(
+        SessionExchange(
+            inbound={"interrupt_state": _paused_state(), "messages": _PAUSED_MESSAGES},
+            resuming=True,
+        )
+    )
+    agent = _agent()
+    agent.messages = []
+
+    assert restore_paused_messages(agent) is True
+    assert agent.messages == _PAUSED_MESSAGES
+
+
+def test_only_a_resume_restores_paused_messages():
+    set_session_exchange(SessionExchange(inbound={"messages": _PAUSED_MESSAGES}))
+    agent = _agent()
+    agent.messages = []
+
+    assert restore_paused_messages(agent) is False
+    assert agent.messages == []
+
+
+def test_a_checkpoint_without_messages_cannot_be_resumed_cold():
+    set_session_exchange(
+        SessionExchange(inbound={"interrupt_state": _paused_state()}, resuming=True)
+    )
+    assert restore_paused_messages(_agent()) is False
 
 
 def test_leaves_a_warm_agents_own_state_alone():

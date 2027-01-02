@@ -1,8 +1,8 @@
 """Single choke point for AWS Strands / ag-ui-strands internal access.
 
 Every function here reaches into a non-public attribute of a third-party
-package (``StrandsAgent._agents_by_thread``, ``Agent._interrupt_state``,
-``_build_strands_history``). Concentrating them in one module means an upstream
+package (``StrandsAgent._agents_by_thread``, ``Agent._interrupt_state``).
+Concentrating them in one module means an upstream
 change breaks in exactly one place instead of being scattered across the
 adapter, and each seam is documented as "depends on internal".
 """
@@ -75,22 +75,6 @@ async def ensure_thread_agent(agui_agent: StrandsAgent, input_data: Any) -> Any:
     )
     agui_agent._agents_by_thread[thread_id] = agent
     return agent
-
-
-def seed_history(strands_agent: Any, input_data: Any) -> None:
-    """Give an agent seeded for a resume the conversation the client holds.
-
-    ag-ui-strands rebuilds an agent's history from the client's transcript on a
-    fresh run, but a resume continues from the agent's own checkpoint, so an
-    agent this process never ran must get that history first.
-
-    DEPENDS ON ag-ui-strands internal: ``_build_strands_history``.
-    """
-    from ag_ui_strands.agent import _build_strands_history
-
-    strands_agent.messages = _build_strands_history(
-        list(getattr(input_data, "messages", None) or [])
-    )
 
 
 def get_interrupt_state(strands_agent: Any) -> Any | None:

@@ -40,6 +40,25 @@ To keep an entry agent looking at files, make it `inline`:
 `install_agui_strands_fetch` is removed: ag-ui-strands no longer fetches a
 message's files, so there is nothing to route.
 
+### A paused approval resumes from the agent's own messages
+
+**Who:** apps whose approvals can be answered after a restart or on another
+replica (kaboo-runtime behind several instances, or any deploy while an
+approval waits).
+
+The paused checkpoint, `kaboo_sessions.paused`, now carries the entry agent's
+messages as they stood at the pause, and a process that never ran the thread
+resumes from them. Before, it rebuilt them from the client's transcript, which
+ag-ui-strands 1.2.1 no longer lets carry an unanswered tool call, so the resumed
+run failed with "The number of toolResult blocks … exceeds the number of
+toolUse blocks of previous turn". The checkpoint is larger while a run waits
+(the conversation, with its pictures) and cleared once the approval is
+answered, as before.
+
+An approval paused by 0.37 or older has no messages in its checkpoint: the
+process that paused it can still resume it, but after a restart it has to be
+asked again.
+
 ## 0.32
 
 0.32 keeps a sub-agent's long tool results valid JSON and marks the tool calls

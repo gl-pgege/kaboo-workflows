@@ -86,6 +86,7 @@ from kaboo_workflows.config.resolvers.agents import get_agent_hook_providers
 from kaboo_workflows.hooks import (
     ForwardedPropsHook,
     SessionStateHook,
+    restore_paused_messages,
     restore_session_state,
 )
 from kaboo_workflows.mcp import MCPLifecycle
@@ -661,9 +662,10 @@ async def _prepare_resume(
     """Ready the paused agent for ag-ui-strands' native resume.
 
     A process that never ran the thread — it restarted, or another replica
-    served the turn that paused — seeds the thread's agent and restores the
-    paused state the client sent, because ag-ui-strands checks a resume against
-    the agent's own checkpoint. The browser's answers to delegated agents'
+    served the turn that paused — seeds the thread's agent with the messages
+    and the paused state the checkpoint carries, because ag-ui-strands resumes
+    from the agent's own state: the same conversation a warm agent would have,
+    ending with the call the gate holds. The browser's answers to delegated agents'
     browser tools join the resume as entries for the interrupts carrying them.
 
     Returns:
@@ -678,7 +680,9 @@ async def _prepare_resume(
         except Exception:
             logger.error("could not build an agent for thread_id=%s", thread_id, exc_info=True)
             return False
-        bridge.seed_history(strands_agent, input_data)
+        if not restore_paused_messages(strands_agent):
+            logger.warning("no paused conversation to resume for thread_id=%s", thread_id)
+            return False
     if not restore_session_state(strands_agent) and cold:
         return False
     if browser_answers:

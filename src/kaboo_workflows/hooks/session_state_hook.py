@@ -14,6 +14,12 @@ writes it back as a ``STATE_DELTA`` at the end of the run, and the host persists
 it alongside the transcript it is already keeping. A restart costs nothing: the
 next turn restores the paused gate from the state the host replayed.
 
+A paused checkpoint also holds the agent's own messages as they stood at the
+pause, ending with the tool call the gate holds. A process that never ran the
+thread resumes from exactly those, the conversation a warm agent would have
+(masking, summaries and cleared results included), never from a rebuild of the
+client's transcript, which cannot carry a call that has no result yet.
+
 That is only sound because the AG-UI client is a server. Behind kaboo-runtime
 the state channel is server-to-server, so its content is as trustworthy as the
 host's own database. A host exposing this endpoint straight to a browser must
@@ -94,6 +100,22 @@ def restore_session_state(agent: Any) -> bool:
     return True
 
 
+def restore_paused_messages(agent: Any) -> bool:
+    """Give an agent this process never ran the messages it paused with.
+
+    Returns whether the checkpoint carried them. Only for a resume: a fresh run's
+    history is the client's transcript.
+    """
+    exchange = get_session_exchange()
+    if exchange is None or not exchange.resuming:
+        return False
+    messages = exchange.inbound.get("messages")
+    if not isinstance(messages, list) or not messages:
+        return False
+    agent.messages = list(messages)
+    return True
+
+
 class SessionStateHook(HookProvider):
     """Restore client-supplied interrupt state onto the executing agent.
 
@@ -135,6 +157,8 @@ def session_state_snapshot() -> dict[str, Any] | None:
         if not _is_interrupt_state(exchange.inbound.get("interrupt_state")):
             return None
     snapshot: dict[str, Any] = {"interrupt_state": serialized}
+    if serialized.get("activated") or serialized.get("interrupts"):
+        snapshot["messages"] = list(getattr(exchange.agent, "messages", None) or [])
     if exchange.delegates:
         snapshot["delegates"] = exchange.delegates
     return snapshot

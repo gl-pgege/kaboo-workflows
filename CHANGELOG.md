@@ -18,10 +18,19 @@ references: the manifest, the media once for the newest message (`inline`), or
 `fetch_attachment`. To keep an entry agent looking at files, give it
 `attachments: inline`. `install_agui_strands_fetch` is removed. See
 docs/upgrading.md#038.
+- a paused run's checkpoint (`kaboo_sessions.paused`) carries the entry
+agent's messages, and a process that never ran the thread resumes from them.
+An approval paused by an older version has no messages in its checkpoint, so it
+can be resumed only by the process that paused it; after a restart it must be
+asked again.
 
 ### Feat
 
 - **references**: `attachments:` is the only way files reach a model; earlier messages' files are no longer re-sent every turn
+
+### Fix
+
+- **sessions**: an approval resumed after a restart or on another replica resumes from the agent's own messages saved at the pause, not a rebuild of the client's transcript; with ag-ui-strands 1.2.1, which leaves an unanswered tool call out of that rebuild, the resumed run failed ("toolResult blocks exceed toolUse blocks"), and a rebuild never had the masking, summaries and cleared results the live agent had
 
 ## v0.37.1 (2027-01-01)
 
