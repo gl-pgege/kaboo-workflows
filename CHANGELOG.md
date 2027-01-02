@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## v0.39.1 (2027-01-02)
+
+### Fix
+
+- **A new message while an approval waits no longer breaks the conversation.** The message goes in the same
+  model message as the results that close the skipped calls, and the run's context (`ContextHook`) was put at the
+  start of it, before the results; Bedrock refuses a call whose results don't come first, so that turn and every
+  later one failed. The context now follows the results a message opens with.
+
 ## v0.39.0 (2027-01-02)
 
 Upgrade together with kaboo-runtime 0.13, kaboo-react 0.17 and kaboo-workspace 0.6. See docs/upgrading.md#039.

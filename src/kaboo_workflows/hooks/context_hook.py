@@ -300,6 +300,10 @@ def with_context(
     invocation leaves the context where it was, and a context that changes
     between runs leaves the earlier conversation as it was. Either way a prompt
     cache over it still applies.
+
+    The context goes after any tool results the message opens with: a model
+    needs a call's results first in the message after it (the message that
+    closes calls a new message skipped also carries that message).
     """
     index = (
         at
@@ -309,8 +313,19 @@ def with_context(
     if index is None:
         return [{"role": "user", "content": [{"text": block}]}, *messages]
     message = messages[index]
+    content = list(message.get("content") or [])
+    results = 0
+    while (
+        results < len(content)
+        and isinstance(content[results], dict)
+        and "toolResult" in content[results]
+    ):
+        results += 1
     copied = list(messages)
-    copied[index] = {**message, "content": [{"text": block}, *(message.get("content") or [])]}
+    copied[index] = {
+        **message,
+        "content": [*content[:results], {"text": block}, *content[results:]],
+    }
     return copied
 
 
