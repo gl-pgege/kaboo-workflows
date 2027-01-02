@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import re
 from typing import Any
 
 from strands import tool
@@ -30,6 +31,7 @@ from .fetching import _MAX_FETCH_BYTES, fetch_reference_bytes
 
 __all__ = [
     "_MAX_FETCH_BYTES",
+    "document_name",
     "fetch_attachment",
     "list_references",
     "media_block",
@@ -98,6 +100,23 @@ def _resolve_bytes(ref: Reference) -> bytes | None:
     return None
 
 
+_DOCUMENT_NAME_DISALLOWED = re.compile(r"[^A-Za-z0-9\s\-()\[\]]+")
+_DOCUMENT_NAME_MAX = 200
+
+
+def document_name(name: str | None) -> str:
+    """A file name as Bedrock accepts it for a document block.
+
+    Converse refuses the whole request when a document's name has anything but
+    letters, digits, whitespace, hyphens, parentheses and square brackets, or
+    two whitespace characters in a row, so ``product-catalog.xlsx`` becomes
+    ``product-catalog xlsx``. The real name still reaches the model through the
+    reference manifest.
+    """
+    cleaned = " ".join(_DOCUMENT_NAME_DISALLOWED.sub(" ", name or "").split())
+    return cleaned[:_DOCUMENT_NAME_MAX].strip() or "document"
+
+
 def media_block(mime_type: str | None, name: str | None, raw: bytes) -> dict[str, Any] | None:
     """Build a strands media ``ContentBlock`` for supported bytes, else ``None``.
 
@@ -120,7 +139,7 @@ def media_block(mime_type: str | None, name: str | None, raw: bytes) -> dict[str
             return {
                 "document": {
                     "format": fmt,
-                    "name": name or "document",
+                    "name": document_name(name),
                     "source": {"bytes": raw},
                 }
             }

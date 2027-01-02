@@ -18,8 +18,10 @@ from kaboo_workflows._context import (
     set_references,
 )
 from kaboo_workflows.tools.references import (
+    document_name,
     fetch_attachment,
     list_references,
+    media_block,
     resolve_inline_blocks,
 )
 
@@ -185,3 +187,29 @@ def test_agui_fetch_shim_takes_agui_s_policy_and_budget(monkeypatch):
     policy, budget = cast(Any, object()), cast(Any, object())
     assert shim("https://example.com/a.png", policy, budget) == b"ok"
     assert seen == ["https://example.com/a.png"]
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("product-catalog.xlsx", "product-catalog xlsx"),
+        ("Q3  report (final) [v2].pdf", "Q3 report (final) [v2] pdf"),
+        ("prix_été/2026.csv", "prix t 2026 csv"),
+        ("...", "document"),
+        (None, "document"),
+        ("a" * 300 + ".pdf", "a" * 200),
+    ],
+)
+def test_document_names_are_ones_bedrock_accepts(name, expected):
+    assert document_name(name) == expected
+
+
+def test_document_block_uses_the_accepted_name():
+    block = media_block(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "product-catalog.xlsx",
+        b"x",
+    )
+    assert block is not None
+    assert block["document"]["name"] == "product-catalog xlsx"
+    assert block["document"]["format"] == "xlsx"
