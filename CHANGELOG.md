@@ -30,7 +30,7 @@ asked again.
 
 ### Fix
 
-- **sessions**: an approval resumed after a restart or on another replica resumes from the agent's own messages saved at the pause, not a rebuild of the client's transcript; with ag-ui-strands 1.2.1, which leaves an unanswered tool call out of that rebuild, the resumed run failed ("toolResult blocks exceed toolUse blocks"), and a rebuild never had the masking, summaries and cleared results the live agent had
+- **sessions**: an approval resumed after a restart or on another replica resumes from the agent's own messages saved at the pause, not a rebuild of the client's transcript; with ag-ui-strands 1.2.1, which leaves an unanswered tool call out of that rebuild, the resumed run failed ("toolResult blocks exceed toolUse blocks")
 
 ## v0.37.1 (2027-01-01)
 

@@ -16,9 +16,9 @@ next turn restores the paused gate from the state the host replayed.
 
 A paused checkpoint also holds the agent's own messages as they stood at the
 pause, ending with the tool call the gate holds. A process that never ran the
-thread resumes from exactly those, the conversation a warm agent would have
-(masking, summaries and cleared results included), never from a rebuild of the
-client's transcript, which cannot carry a call that has no result yet.
+thread resumes from exactly those, the conversation a warm agent would have,
+never from a rebuild of the client's transcript, which cannot carry a call that
+has no result yet.
 
 That is only sound because the AG-UI client is a server. Behind kaboo-runtime
 the state channel is server-to-server, so its content is as trustworthy as the
