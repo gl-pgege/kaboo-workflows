@@ -44,6 +44,53 @@ SKIPPED_RESULT = "Skipped: the person sent a new message instead of answering."
 _REQUIRED_INTERRUPT_KEYS = ("interrupts", "context", "activated")
 
 
+class NothingToResume(LookupError):
+    """A run resumes interrupts the entry agent's memory doesn't hold."""
+
+
+CANCEL_PROP = "kabooCancel"
+"""The ``forwardedProps`` key of a request that asks the thread's running run to stop."""
+
+_running: dict[str, Any] = {}
+"""Each thread's entry agent while a run drives it in this process, for a cancel request to reach."""
+
+
+def running_entry(thread_id: str, agent: Any | None) -> None:
+    """Record (or, with ``None``, forget) the agent a run of the thread drives."""
+    if agent is None:
+        _running.pop(thread_id, None)
+    else:
+        _running[thread_id] = agent
+
+
+def cancel_run(thread_id: str) -> bool:
+    """Ask the thread's running agent to stop cleanly: strands closes the calls it hasn't run and ends the run.
+
+    The run then ends as usual, so its last memory changes reach the host. Returns whether a run was
+    running here. A host (AgentCore) may never tell the agent its caller left, so this is how a stop
+    reaches it: a request on the run's own session.
+    """
+    agent = _running.get(thread_id)
+    if agent is None:
+        return False
+    agent.cancel()
+    logger.info("thread=<%s> | cancel requested; the run ends after its current step", thread_id)
+    return True
+
+
+def take_memory(input_data: RunAgentInput) -> tuple[HistoryExchange, RunAgentInput]:
+    """The exchange for the memory a run was handed, and the input without it.
+
+    The memory never goes past the adapter: ag-ui-strands echoes the state a run starts with in a
+    ``STATE_SNAPSHOT``, which a host would store (a copy of every agent's memory in every run's log)
+    and read back stale.
+    """
+    state = input_data.state if isinstance(input_data.state, dict) else {}
+    exchange = HistoryExchange.from_memory(state.get(MEMORY_STATE_KEY))
+    rest = {key: value for key, value in state.items() if key != MEMORY_STATE_KEY}
+    return exchange, input_data.model_copy(update={"state": rest})
+
+
 def memory_emitter(merged: asyncio.Queue[Any]) -> Callable[[Any], None]:
     """Put events on the run's stream, in the order they happen, from the event loop or a worker thread.
 
@@ -115,6 +162,7 @@ async def prepare_entry(
     thread_id = input_data.thread_id or bridge.DEFAULT_THREAD
     bridge.forget_thread_agent(agui_agent, thread_id)
     agent = await bridge.ensure_thread_agent(agui_agent, input_data)
+    running_entry(thread_id, agent)
     agent.messages = copy.deepcopy(exchange.inbound.get(key, []))
     saved_state = exchange.interrupt_states.get(key)
     if isinstance(saved_state, dict) and all(name in saved_state for name in _REQUIRED_INTERRUPT_KEYS):
@@ -128,6 +176,10 @@ async def prepare_entry(
     consumed = [message.id for message in [*people, *answers]]
     state = agent._interrupt_state
     interrupted = bool(getattr(state, "activated", False))
+    if input_data.resume and not interrupted:
+        # Answers to interrupts the agent's memory doesn't hold (the host lost it, or they were answered):
+        # refuse loudly rather than run as if nothing was asked.
+        raise NothingToResume(f"nothing waits to be answered in thread {thread_id}")
 
     if interrupted and people and not input_data.resume:
         # A new message instead of an answer: close what was waiting, keeping answers already given.

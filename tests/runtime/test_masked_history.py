@@ -178,13 +178,19 @@ def test_a_second_call_in_the_same_run_is_seeded_with_the_whole_transcript() -> 
     assert second.messages == _call(1)
 
 
-def test_a_memory_stored_in_full_is_masked_when_a_masked_agent_loads_it() -> None:
-    set_history_exchange(HistoryExchange(inbound={"k": [*_call(1), *_call(2)]}))
+def test_a_masked_agent_loads_its_memory_as_kept_and_compacts_it_for_when_the_run_finishes() -> None:
+    # Memory is loaded exactly as the host keeps it; the masked copy replaces it only once a run
+    # finishes (a paused run resumes from exactly what it had).
+    exchange = HistoryExchange(inbound={"k": [*_call(1), *_call(2)]})
+    set_history_exchange(exchange)
     agent = _agent()
+    hook = HistoryHook("k", enabled=True, policy=MASKED)
 
-    _fire(HistoryHook("k", enabled=True, policy=MASKED), agent, BeforeInvocationEvent)
+    _fire(hook, agent, BeforeInvocationEvent)
+    assert agent.messages == [*_call(1), *_call(2)]
 
-    assert agent.messages == [*_masked_call(1), *_masked_call(2)]
+    _fire(hook, agent, AfterInvocationEvent)
+    assert exchange.persisted["k"] == [*_masked_call(1), *_masked_call(2)]
 
 
 def test_a_full_history_is_loaded_and_written_back_as_it_is() -> None:

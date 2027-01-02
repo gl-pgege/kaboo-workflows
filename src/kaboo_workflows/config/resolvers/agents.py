@@ -6,6 +6,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from strands import Agent
+from strands.agent.conversation_manager import NullConversationManager
 
 from ...exceptions import ConfigurationError
 from ...hooks.context_hook import ContextHook
@@ -150,8 +151,10 @@ def build_agent_from_def(
             f"Fix: Add 'session_manager: ~' to agent '{name}' to opt out of the global default."
         )
 
-    # 6. Resolve conversation manager
-    conversation_manager: ConversationManager | None = None
+    # 6. Resolve conversation manager. An agent's history is its memory, which only kaboo's
+    # compaction shortens: strands' default sliding window (40 messages) would trim it silently
+    # after every invocation, mid-turn too.
+    conversation_manager: ConversationManager = NullConversationManager()
     if agent_def.conversation_manager is not None:
         conversation_manager = resolve_conversation_manager(agent_def.conversation_manager)
 

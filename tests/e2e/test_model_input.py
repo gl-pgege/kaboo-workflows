@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ag_ui.core import AssistantMessage, FunctionCall, ToolCall, ToolMessage, UserMessage
+from ag_ui.core import AssistantMessage, FunctionCall, ToolCall, UserMessage
 
 from kaboo_workflows.testing import Pipeline, ScriptedModel
 from tests.fakes import LocalBedrockModel
@@ -33,23 +33,48 @@ def _turns(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{"role": m["role"], "content": m["content"]} for m in messages]
 
 
-async def test_a_foreign_call_in_the_chat_reaches_the_model_as_a_note_and_the_client_keeps_it():
+def _memory_state(key: str, messages: list[dict[str, Any]]) -> dict[str, Any]:
+    """The state a host hands a run: one agent's memory."""
+    return {
+        "kaboo_memory": [
+            {
+                "agentKey": key,
+                "version": 1,
+                "messages": messages,
+                "interruptState": None,
+                "agentState": None,
+                "consumedMessageIds": [],
+            }
+        ]
+    }
+
+
+def _memory_of(result: Any, key: str) -> list[dict[str, Any]]:
+    return next(memory["messages"] for memory in result.memory if memory["agentKey"] == key)
+
+
+def _use(call_id: str, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    return {"role": "assistant", "content": [{"toolUse": {"toolUseId": call_id, "name": name, "input": arguments}}]}
+
+
+def _result(call_id: str, text: str) -> dict[str, Any]:
+    return {"role": "user", "content": [{"toolResult": {"toolUseId": call_id, "status": "success", "content": [{"text": text}]}}]}
+
+
+async def test_a_foreign_call_in_memory_reaches_the_entry_model_as_a_note_and_memory_keeps_it():
     pipe = Pipeline(str(CONFIGS / "foreign_calls.yaml"))
     chat = pipe.infra.models["chat"]
     assert isinstance(chat, ScriptedModel)
-    transcript = [
-        UserMessage(id="u1", content="how much revenue?"),
-        AssistantMessage(id="a1", tool_calls=[_call("tc-sql", "analyze_sql", {"input": "2024"})]),
-        ToolMessage(id="t1", tool_call_id="tc-sql", content="Revenue in 2024 was $42M."),
-        AssistantMessage(
-            id="a2", tool_calls=[_call("tc-report", "submit_report", {"title": "Q4"})]
-        ),
-        ToolMessage(id="t2", tool_call_id="tc-report", content="report 'Q4' submitted"),
-        AssistantMessage(id="a3", content="Revenue was $42M and the report is filed."),
-        UserMessage(id="u2", content="and in 2023?"),
+    memory = [
+        {"role": "user", "content": [{"text": "how much revenue?"}]},
+        _use("tc-sql", "analyze_sql", {"input": "2024"}),
+        _result("tc-sql", "Revenue in 2024 was $42M."),
+        _use("tc-report", "submit_report", {"title": "Q4"}),
+        _result("tc-report", "report 'Q4' submitted"),
+        {"role": "assistant", "content": [{"text": "Revenue was $42M and the report is filed."}]},
     ]
 
-    r = await pipe.turn(thread_id="f1", run_id="r1", messages=transcript)
+    r = await pipe.turn("and in 2023?", thread_id="f1", run_id="r1", state=_memory_state("coordinator", memory))
 
     assert not r.errored()
     sent = chat.calls[0]
@@ -59,17 +84,8 @@ async def test_a_foreign_call_in_the_chat_reaches_the_model_as_a_note_and_the_cl
         text.startswith("Earlier step (analyze_sql, a tool you don't have)")
         for text in _blocks(sent, "text")
     )
-
-    persisted = r.messages()
-    calls = {
-        tc.id: tc.function.name
-        for m in persisted
-        if m.role == "assistant"
-        for tc in (getattr(m, "tool_calls", None) or [])
-    }
-    assert calls["tc-sql"] == "analyze_sql"
-    assert calls["tc-report"] == "submit_report"
-    assert {"tc-sql", "tc-report"} <= {m.tool_call_id for m in persisted if m.role == "tool"}
+    # Only the model's copy changes: memory keeps both calls as they were.
+    assert _turns(_memory_of(r, "coordinator")[: len(memory)]) == memory
 
 
 async def test_a_foreign_call_in_loaded_memory_reaches_the_model_as_a_note_and_is_kept():
@@ -109,7 +125,7 @@ async def test_a_foreign_call_in_loaded_memory_reaches_the_model_as_a_note_and_i
         "and in 2023?",
         thread_id="f2",
         run_id="r1",
-        state={"kaboo_sessions": {"history": {"finance": memory}}},
+        state=_memory_state("finance", memory),
     )
 
     assert not r.errored()
@@ -119,7 +135,7 @@ async def test_a_foreign_call_in_loaded_memory_reaches_the_model_as_a_note_and_i
     assert sent[1]["content"][0]["text"].startswith(
         "Earlier step (athena___run_query, a tool you don't have)"
     )
-    assert _turns(r.state()["kaboo_sessions"]["history"]["finance"][: len(memory)]) == memory
+    assert _turns(_memory_of(r, "finance")[: len(memory)]) == memory
 
 
 async def test_the_entry_agents_window_holds_from_the_first_model_call_of_a_run():
@@ -170,7 +186,7 @@ async def test_a_bedrock_sub_agent_caches_its_loaded_memory_without_writing_the_
         "and 2022?",
         thread_id="c1",
         run_id="r1",
-        state={"kaboo_sessions": {"history": {"finance": memory}}},
+        state=_memory_state("finance", memory),
     )
 
     assert not r.errored()
@@ -178,5 +194,5 @@ async def test_a_bedrock_sub_agent_caches_its_loaded_memory_without_writing_the_
         {"text": "It was $42M."},
         {"cachePoint": {"type": "default"}},
     ]
-    written_back = r.state()["kaboo_sessions"]["history"]["finance"]
+    written_back = _memory_of(r, "finance")
     assert not [b for m in written_back for b in m["content"] if "cachePoint" in b]

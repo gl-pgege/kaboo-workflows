@@ -44,7 +44,7 @@ from ..adapters import _strands_bridge as bridge
 from ..adapters._a2ui_actions import take_a2ui_action
 from ..adapters._client_tools import equip_entry_agent, prepare_run, take_browser_answers
 from ..adapters._interrupts import browser_resume_entries
-from ..adapters._memory import MEMORY_EVENT, MEMORY_STATE_KEY, memory_emitter, prepare_entry
+from ..adapters._memory import MEMORY_EVENT, MEMORY_STATE_KEY, memory_emitter, prepare_entry, take_memory
 from ..adapters._sessions import inbound_paused
 from ..adapters._subagents import RunEvents, fold_subagents, split_subagent_messages
 from ..adapters.agui import (
@@ -394,8 +394,6 @@ class Pipeline:
             memories = copy.deepcopy(self._memory.get(thread_id, []))
         sent_state[MEMORY_STATE_KEY] = memories
         paused = inbound_paused(sent_state)
-        exchange = HistoryExchange.from_memory(memories)
-        set_history_exchange(exchange)
 
         if messages is None:
             messages = [UserMessage(id=f"m-{run_id}", role="user", content=message or "")]
@@ -409,6 +407,8 @@ class Pipeline:
             forwarded_props=forwarded_props or {},
             resume=[ResumeEntry.model_validate(entry) for entry in resume] if resume else None,
         )
+        exchange, input_data = take_memory(input_data)
+        set_history_exchange(exchange)
         sent = list(input_data.messages)
         take_a2ui_action(input_data)
         carried = split_subagent_messages(input_data)

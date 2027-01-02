@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from ag_ui.core import EventType as AGUIEventType
@@ -189,13 +190,11 @@ async def test_a_new_message_on_a_restarted_service_does_not_replay_an_answered_
     interrupt_id = getattr((getattr(r1.run_outcome(), "interrupts", []) or [])[0], "id", None)
     assert interrupt_id
     answered_call_id = r1.of_type(AGUIEventType.TOOL_CALL_START)[0].tool_call_id
-    stale = r1.state()
-    assert stale["kaboo_sessions"]["paused"]["interrupt_state"]["activated"] is True
 
     r2 = await first.turn(
         thread_id="c5",
         run_id="r2",
-        state=stale,
+        state=r1.state(),
         messages=r1.messages(),
         resume=[
             {"interruptId": interrupt_id, "status": "resolved", "payload": {"status": "approved"}}
@@ -203,19 +202,22 @@ async def test_a_new_message_on_a_restarted_service_does_not_replay_an_answered_
     )
     assert not r2.errored() and r2.finished()
 
+    # The host hands the next run the memory as the last run left it (memory is versioned, so it
+    # can't hand an older copy): the answered gate is gone from it.
     restarted = Pipeline(str(CONFIGS / "interrupt_plain.yaml"))
     r3 = await restarted.turn(
         thread_id="c5",
         run_id="r3",
-        state=stale,
+        state=r2.state(),
         messages=[*r2.messages(), UserMessage(id="next", role="user", content="what next?")],
     )
 
     assert not r3.errored()
     results = r3.of_type(AGUIEventType.TOOL_CALL_RESULT)
     assert answered_call_id not in [r.tool_call_id for r in results]
-    carried = r3.state().get("kaboo_sessions", {}).get("paused", {}).get("interrupt_state", {})
-    assert interrupt_id not in carried.get("interrupts", {})
+    assert not [e for e in r3.events if getattr(e, "name", None) == "kaboo.skipped"]
+    (memory,) = r3.memory
+    assert memory["interruptState"] is None or interrupt_id not in memory["interruptState"]["interrupts"]
 
 
 async def test_swarm_tool_gate_pauses_then_executes_the_edited_call() -> None:
@@ -323,7 +325,7 @@ async def test_a_forked_delegate_entry_remembers_through_its_entry_agents_group(
 
     r1 = await pipe.turn("first question", thread_id="d1", run_id="r1")
     assert not r1.errored()
-    assert _texts(r1.state()["kaboo_sessions"]["history"]["sql"]) == [
+    assert _texts(_memory_of(r1, "sql")) == [
         "how much revenue?",
         "Revenue is 42.",
     ]
@@ -332,7 +334,7 @@ async def test_a_forked_delegate_entry_remembers_through_its_entry_agents_group(
 
     assert not r2.errored()
     assert _texts(analyst.calls[-1]) == ["how much revenue?", "Revenue is 42.", "how much revenue?"]
-    assert len(r2.state()["kaboo_sessions"]["history"]["sql"]) == 4
+    assert len(_memory_of(r2, "sql")) == 4
 
 
 def _result_texts(messages: list[dict]) -> list[str]:
@@ -351,7 +353,8 @@ async def test_a_masked_sub_agent_writes_back_a_paused_call_whole_and_a_finished
 
     outcome = r1.run_outcome()
     assert getattr(outcome, "type", None) == "interrupt"
-    paused = r1.state()["kaboo_sessions"]["history"]["sql"]
+    # A paused run is never compacted: the sub-agent resumes from exactly what it had.
+    paused = _memory_of(r1, "sql")
     assert any("region-199" in text for text in _result_texts(paused))
 
     r2 = await pipe.turn(
@@ -362,7 +365,8 @@ async def test_a_masked_sub_agent_writes_back_a_paused_call_whole_and_a_finished
     )
 
     assert r2.finished() and not r2.errored()
-    finished = r2.state()["kaboo_sessions"]["history"]["sql"]
+    # Once the run finishes, the memory is compacted (masked).
+    finished = _memory_of(r2, "sql")
     assert (
         "Result cleared (run_query, queryExecutionId=q-123): call it again to see it."
         in _result_texts(finished)
@@ -370,6 +374,11 @@ async def test_a_masked_sub_agent_writes_back_a_paused_call_whole_and_a_finished
     assert _texts(finished)[0] == "revenue by region"
     assert _texts(finished)[-1] == "Revenue by region is ready."
     assert any("region-199" in text for text in _result_texts(r2.exchange.outbound["sql"]))
+
+
+def _memory_of(result: Any, key: str) -> list[dict]:
+    """An agent's memory after a run, as the host keeps it."""
+    return next(memory["messages"] for memory in result.memory if memory["agentKey"] == key)
 
 
 def _analyst_call(n: int, report: str) -> list[dict]:
@@ -397,11 +406,11 @@ async def test_a_memory_over_summarize_over_is_written_back_with_its_oldest_call
         "and by region?",
         thread_id="s1",
         run_id="r1",
-        state={"kaboo_sessions": {"history": {"sql": stored}}},
+        state={"kaboo_memory": [{"agentKey": "sql", "version": 1, "messages": stored, "interruptState": None, "agentState": None, "consumedMessageIds": []}]},
     )
 
     assert not r.errored()
-    memory = r.state()["kaboo_sessions"]["history"]["sql"]
+    memory = _memory_of(r, "sql")
     assert _texts(memory[:2]) == [
         "Summary of your earlier work in this conversation",
         "Earlier, queries q-1 and q-2 found $42M of revenue.",
@@ -411,7 +420,8 @@ async def test_a_memory_over_summarize_over_is_written_back_with_its_oldest_call
 
 
 async def test_history_disabled_sub_agent_does_not_persist() -> None:
-    # The delegate composition (no history:) must not accumulate transcripts,
-    # confirming statelessness is the default.
+    # A sub-agent with no history: keeps no memory (statelessness is the default);
+    # the entry agent, whose conversation is the chat, always does.
     r = await run_pipeline(str(CONFIGS / "delegate.yaml"), "go")
-    assert r.exchange.outbound == {}
+    assert list(r.exchange.outbound) == ["coordinator"]
+    assert [memory["agentKey"] for memory in r.memory] == ["coordinator"]

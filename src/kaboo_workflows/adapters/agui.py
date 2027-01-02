@@ -52,7 +52,7 @@ from ag_ui_strands import StrandsAgent, StrandsAgentConfig
 from ag_ui_strands.endpoint import add_ping
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from strands import Agent
 from strands.multiagent.base import MultiAgentBase
 
@@ -110,7 +110,7 @@ from ._client_tools import (
     waiting,
 )
 from ._interrupts import browser_resume_entries
-from ._memory import MEMORY_STATE_KEY, memory_emitter, prepare_entry
+from ._memory import CANCEL_PROP, NothingToResume, cancel_run, memory_emitter, prepare_entry, running_entry, take_memory
 from ._sessions import inbound_paused, sessions_delta
 from ._subagents import RunEvents, ToolOutcomes, split_subagent_messages
 
@@ -549,11 +549,17 @@ def _add_kaboo_endpoint(
     """
 
     @app.post(path)
-    async def kaboo_endpoint(input_data: RunAgentInput, request: Request) -> StreamingResponse:
+    async def kaboo_endpoint(input_data: RunAgentInput, request: Request) -> StreamingResponse | JSONResponse:
         # ag_ui's EventEncoder(accept: str = None) is mis-stubbed (default None
         # but annotated str); passing the optional Accept header through is correct.
         encoder = EventEncoder(accept=request.headers.get("accept"))  # ty: ignore[invalid-argument-type]
         thread_id = input_data.thread_id or bridge.DEFAULT_THREAD
+        props = input_data.forwarded_props if isinstance(input_data.forwarded_props, dict) else {}
+        if props.get(CANCEL_PROP):
+            # A stop for the run this process drives (the host sends it on the run's own session).
+            await _verify_inbound(auth, request)
+            stopped = cancel_run(thread_id)
+            return JSONResponse({"cancelled": stopped})
         take_a2ui_action(input_data)
         carried = split_subagent_messages(input_data)
         browser_answers = take_browser_answers(input_data, carried)
@@ -572,8 +578,7 @@ def _add_kaboo_endpoint(
         # _memory). The sessions keep the approvals waiting and where delegates paused.
         # Set before any task is created so the run task inherits the same exchanges.
         paused = inbound_paused(input_data.state)
-        state = input_data.state if isinstance(input_data.state, dict) else {}
-        exchange = HistoryExchange.from_memory(state.get(MEMORY_STATE_KEY))
+        exchange, input_data = take_memory(input_data)
         set_history_exchange(exchange)
         set_session_exchange(SessionExchange(inbound=paused, resuming=resuming))
 
@@ -635,6 +640,7 @@ def _add_kaboo_endpoint(
 
         async def release() -> None:
             """Stop forwarding events; release the session if this run owns it."""
+            running_entry(thread_id, None)
             session.event_queue.forward_to(None)
             if session.transient:
                 await session.aclose()
@@ -654,7 +660,25 @@ def _add_kaboo_endpoint(
             )
 
         # The entry agent, built fresh from its memory, with the run's new input taken in.
-        input_data = await prepare_entry(agui_agent, input_data, exchange, session.memory_key)
+        try:
+            input_data = await prepare_entry(agui_agent, input_data, exchange, session.memory_key)
+        except NothingToResume as exc:
+            logger.error("no resumable agent state for thread_id=%s: %s", thread_id, exc)
+
+            async def error_gen() -> AsyncIterator[str]:
+                yield encoder.encode(
+                    RunStartedEvent(type=AGUIEventType.RUN_STARTED, thread_id=thread_id, run_id=input_data.run_id)
+                )
+                yield encoder.encode(
+                    RunErrorEvent(
+                        type=AGUIEventType.RUN_ERROR,
+                        message="Nothing is waiting to be answered in this conversation.",
+                        code="RESUME_NO_SESSION",
+                    )
+                )
+
+            await release()
+            return StreamingResponse(error_gen(), media_type=encoder.get_content_type())
         if browser_answers:
             entry = bridge.get_thread_agent(agui_agent, thread_id)
             input_data.resume = [
