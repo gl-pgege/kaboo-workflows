@@ -1,125 +1,67 @@
 # Releasing kaboo-workflows
 
-Releases are driven by [Conventional Commits](https://www.conventionalcommits.org/)
-and [commitizen](https://commitizen-tools.github.io/commitizen/), which picks the
-version and writes the CHANGELOG. **Publishing itself is a local `twine upload`.**
-
-> **The upload is the only irreversible step.** Everything up to and including
-> `just release` is local and undoable; a version once on PyPI cannot be
-> replaced, only yanked.
+**CI publishes.** A push to `main` whose `pyproject.toml` version isn't on PyPI
+runs the checks, builds, publishes with PyPI Trusted Publishing (no tokens),
+tags `vX.Y.Z` and makes the GitHub release
+([`.github/workflows/publish.yml`](.github/workflows/publish.yml)). Any other
+push stops at the workflow's gate. Never upload from a laptop: a version once on
+PyPI can't be replaced, only yanked, and a local upload races CI's.
 
 ---
 
-## 1. Credentials
+## 1. Before the release commit
 
-`twine` reads `TWINE_PASSWORD` from the environment — a PyPI API token, kept in
-your shell profile. No `TWINE_USERNAME` is needed: twine 7 resolves it to
-`__token__` by itself for uploads to PyPI. Run the upload from a login shell so
-the variable is present.
+```bash
+uv sync --all-groups --all-extras
+uv run just check
+uv run just test
+uv run just test-docs
+uv run mkdocs build --strict
+uv run just docs-llms        # llms.txt and llms-full.txt, committed with the release
+```
 
-To rehearse against the test registry instead, `uv run just release-test-publish`
-uploads to TestPyPI.
+All must be green. A release that changes behaviour also needs, in the same
+push:
 
-### About `.github/workflows/publish.yml`
+- a `CHANGELOG.md` entry, breaking items marked **Breaking**;
+- a section in [`docs/upgrading.md`](docs/upgrading.md) for every breaking
+  change: who is affected, the exact change with before and after, and how to
+  check the upgrade worked;
+- docs that describe only the new way (old material removed, not marked
+  deprecated), with a config that uses a removed key failing at startup with a
+  message naming its replacement.
 
-That workflow publishes via PyPI Trusted Publishing, and it is how releases up to
-`v0.11.0` were made; `v0.12.0` onward were uploaded locally. It runs only when
-started by hand on a tag, so pushing a tag no longer starts it. PyPI has no
-Trusted Publisher for `gl-pgege/kaboo-workflows` (a run fails with
-`invalid-publisher`), so set one up as its header describes before relying on it.
+## 2. The release commit
+
+Bump the version by hand in `pyproject.toml` and `uv.lock` (the project's own
+`version =` line), add the CHANGELOG entry, and commit:
+
+```
+bump: version 0.38.0 → 0.39.0
+```
+
+`cz bump` is not used: the `v0.36` and `v0.37` tags are missing, so it counts
+from `v0.35.1`, picks the wrong bump and rewrites the changelog.
+
+Push to `main`. Watch the Publish workflow; the new version appears on PyPI a
+few minutes after its publish step. Pin apps to it only once it's there.
+
+If the publish fails, fix the cause and run the workflow again by hand
+(`workflow_dispatch`); the gate skips a version that did reach PyPI.
+
+## How versioning works
+
+Semantic Versioning (`MAJOR.MINOR.PATCH`) on `0.x`: while the major version is
+zero, a breaking change bumps the minor version, anything else the patch.
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/):
+
+| Commit prefix | Meaning |
+|---------------|---------|
+| `fix:` | a fix |
+| `feat:` | a feature |
+| `feat!:` / `BREAKING CHANGE:` footer | a breaking change (needs an upgrading section) |
 
 ### Enable GitHub Pages (one-time)
 
 The docs site deploys via [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
 A maintainer must enable it once: **Settings → Pages → Source = "GitHub Actions"**.
-The workflow cannot self-enable Pages.
-
----
-
-## 2. Pre-release gates (safe, run locally)
-
-```bash
-# clean, fully-synced environment
-uv sync --all-groups --all-extras
-
-# quality + unit + e2e + completeness + doc snippets
-uv run just check
-uv run just test
-uv run just test-docs
-
-# docs build (strict: mkdocstrings renders the full API, no broken refs)
-uv run mkdocs build --strict
-
-# build + metadata check (dry run — NO upload)
-rm -rf dist/
-uv build --out-dir dist/
-uv run python -m twine check dist/*
-
-# confirm py.typed shipped in the wheel (PEP 561)
-python -c "import zipfile,glob; w=glob.glob('dist/*.whl')[0]; names=zipfile.ZipFile(w).namelist(); print('kaboo_workflows/py.typed' in names)"
-```
-
-All of the above must be green (`twine check` = PASSED, the last line prints
-`True`) before proceeding.
-
----
-
-## 3. Release flow (after explicit approval)
-
-```bash
-# 1. preview the bump (no changes written)
-uv run just release-dry
-
-# 2. bump version + CHANGELOG + create the vX.Y.Z tag (runs check + test first)
-uv run just release
-
-# 3. build the artifacts the tag describes, from a clean dist/
-uv run just release-build
-uv run python -m twine check dist/*
-
-# 4. THE LIVE PUBLISH
-uv run python -m twine upload dist/*
-
-# 5. share the tag and the CHANGELOG commit
-git push origin main --tags
-```
-
-Step 4 is what puts the release on PyPI. Step 5 only shares it; do it after the
-upload succeeds, so a failed upload leaves no tag claiming a version that does
-not exist.
-
----
-
-## How versioning works
-
-We follow **Semantic Versioning** (`MAJOR.MINOR.PATCH`); commit messages drive
-the bump. `major_version_zero = true` keeps the API on `0.x` until a deliberate
-1.0.
-
-| Commit prefix | Bump | Example |
-|---------------|------|---------|
-| `fix:` | patch | `fix: handle empty tool name` |
-| `feat:` | minor | `feat: add graph orchestration` |
-| `feat!:` / `BREAKING CHANGE:` | major | `feat!: remove legacy API` |
-
-Use `uv run just commit-files` for the interactive commit wizard, or commit
-manually.
-
-## Release candidates
-
-```bash
-uv run cz bump --prerelease rc
-uv run just release-build && uv run python -m twine upload dist/*
-git push origin main --tags
-```
-
-## Just commands
-
-| Command | What it does |
-|---------|-------------|
-| `uv run just release-dry` | Preview next version + changelog |
-| `uv run just release` | Bump, CHANGELOG, tag (runs check + test) |
-| `uv run just release-build` | Build wheel + sdist into a clean `dist/` |
-| `uv run python -m twine upload dist/*` | Publish to PyPI |
-| `uv run just release-test-publish` | Upload to TestPyPI (dry-run registry) |
-| `uv run just commit-files` | Interactive conventional commit |
